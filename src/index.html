@@ -1,0 +1,55 @@
+<!doctype html>
+<html lang="en"><head><meta charset="UTF-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' data:; object-src 'none'; base-uri 'none'">
+  <title>µmedia — Your media, together</title>
+  <link rel="stylesheet" href="style.css">
+</head>
+<body>
+<div class="window-drag" aria-hidden="true"></div>
+<div class="window-controls" aria-label="Window controls">
+  <button id="window-minimize" title="Minimize" aria-label="Minimize window">−</button>
+  <button id="window-maximize" title="Maximize" aria-label="Maximize window">□</button>
+  <button id="window-close" title="Close" aria-label="Close window">×</button>
+</div>
+<nav id="searchbar">
+  <input id="search" type="search" placeholder="media" aria-label="Search library">
+</nav>
+<aside class="sidebar">
+  <div class="brand"><span class="brandmark" aria-hidden="true">µ</span>media</div>
+  <div class="eyebrow">YOUR SPACE</div>
+  <nav><button class="nav active" data-view="all"><svg class="nav-icon" aria-hidden="true" focusable="false" fill="currentColor" xmlns="http://www.w3.org/2000/svg" height="24" viewBox="0 -960 960 960" width="24"><path d="M200-520q-24.54 0-42.27-17.73Q140-555.46 140-580v-180q0-24.54 17.73-42.27Q175.46-820 200-820h180q24.54 0 42.27 17.73Q440-784.54 440-760v180q0 24.54-17.73 42.27Q404.54-520 380-520H200Zm0 380q-24.54 0-42.27-17.73Q140-175.46 140-200v-180q0-24.54 17.73-42.27Q175.46-440 200-440h180q24.54 0 42.27 17.73Q440-404.54 440-380v180q0 24.54-17.73 42.27Q404.54-140 380-140H200Zm380-380q-24.54 0-42.27-17.73Q520-555.46 520-580v-180q0-24.54 17.73-42.27Q555.46-820 580-820h180q24.54 0 42.27 17.73Q820-784.54 820-760v180q0 24.54-17.73 42.27Q784.54-520 760-520H580Zm0 380q-24.54 0-42.27-17.73Q520-175.46 520-200v-180q0-24.54 17.73-42.27Q555.46-440 580-440h180q24.54 0 42.27 17.73Q820-404.54 820-380v180q0 24.54-17.73 42.27Q784.54-140 760-140H580ZM200-580h180v-180H200v180Zm380 0h180v-180H580v180Zm0 380h180v-180H580v180Zm-380 0h180v-180H200v180Zm380-380Zm0 200Zm-200 0Zm0-200Z"/></svg> <span>library</span><b id="total">0</b></button>
+  <button class="nav" data-view="music"><i class="nav-icon">🎵</i><span>music</span><b id="music-count">0</b></button>
+  <button class="nav" data-view="video"><i class="nav-icon">📺</i><span>videos</span><b id="video-count">0</b></button>
+  <button class="nav" data-view="game"><i class="nav-icon">🎮</i><span>games</span><b id="game-count">0</b></button>
+  <button class="nav" data-view="favorites"><i class="nav-icon">💛</i><span>favorites</span></button></nav>
+  <div class="folder-heading"><span class="eyebrow">MEDIA FOLDERS</span><b id="folder-count" title="Connected folders">0</b></div>
+  <div id="folders"></div>
+  <div class="sidebar-bottom"><span class="status-dot"></span><span id="engine-status">Checking playback…</span><button id="settings-open" aria-haspopup="dialog" aria-controls="settings-panel">⚙ Settings</button></div>
+</aside>
+<main>
+  <header><div class="breadcrumb">Your space <span>/</span> <strong id="crumb">Library</strong></div><div class="header-actions"><button id="developer-refresh" class="quiet" title="Reload HTML, CSS, and interface scripts from disk" aria-label="Refresh app interface" hidden>↻ Refresh app</button><button id="steam-import" class="quiet" hidden>↻ Import Steam</button><button id="steam-choose" class="quiet" hidden>Choose Steam…</button></div></header>
+  <section class="intro"><div><div class="eyebrow accent">ALL THE THINGS YOU LOVE</div><h1 id="heading">Your library<span>.</span></h1><p id="description">A home for your music, films, and everything in between.</p></div><div class="local-badge"><span class="status-dot"></span> LOCAL & PERSONAL</div></section>
+  <section class="library">
+    <div class="toolbar"><div class="tabs"><button class="tab active" data-view="all">Everything</button><button class="tab" data-view="music">Music</button><button class="tab" data-view="video">Videos</button><button class="tab" data-view="game">Games</button></div><div class="filters"><button>🔎</button><select id="sort" aria-label="Sort library"><option value="title">Name A–Z</option><option value="recent">Recently changed</option></select></div></div>
+    <div class="section-label"><h2 id="section-title">All media</h2><span id="result-count">0 items</span></div>
+    <div id="empty"><div class="empty-icon">▦</div><h2>A little space for your favorites.</h2><p>Add a folder of music or videos.<br>Your files stay right where they are.</p><button id="empty-add" class="primary">＋ Add your first folder</button><small>MP3, FLAC, MP4, MKV, and more · Powered by libmpv</small></div>
+    <div id="grid" class="grid"></div>
+  </section>
+  <div class="footnote">YOUR FILES. YOUR COLLECTION. YOUR OWN LITTLE WORLD.</div>
+</main>
+<aside id="queue-panel" hidden><div class="section-label"><h2>Up next</h2><button id="close-queue" aria-label="Close queue">×</button></div><div id="queue-list"></div></aside>
+<dialog id="settings-panel" aria-labelledby="settings-title">
+  <div class="settings-heading"><h2 id="settings-title">Settings</h2><button id="settings-close" aria-label="Close settings" title="Close settings">×</button></div>
+  <nav class="settings-navigation" aria-label="Settings categories"><button id="settings-library-link" data-settings-view="library" aria-pressed="true" aria-controls="settings-library">Library</button><button id="settings-developer-link" data-settings-view="developer" aria-pressed="false" aria-controls="settings-developer">Developer</button></nav>
+  <section id="settings-library" class="settings-section" aria-labelledby="library-settings-title"><h3 id="library-settings-title">Library</h3><p>Manage the folders in your collection and refresh files from disk.</p><div class="settings-actions"><button id="add" class="primary">＋ Add folders</button><button id="rescan" class="settings-secondary">↻ Rescan library</button></div></section>
+  <section id="settings-developer" class="settings-section" aria-labelledby="developer-settings-title" hidden><h3 id="developer-settings-title">Developer</h3><p>libmpv loads automatically for playback. Choose a custom library or open the transparent canvas for development.</p><div class="settings-playback"><span id="settings-engine-status">Checking playback…</span><button id="engine" class="primary">Choose libmpv</button></div><div class="developer-actions"><button id="developer-canvas-open" class="settings-secondary" title="Open a transparent fullscreen canvas">Developer canvas</button><button id="developer-tools-open" class="settings-secondary">Open developer tools</button></div><label class="settings-toggle" for="developer-refresh-enabled"><input type="checkbox" id="developer-refresh-enabled"><span>Show refresh button<small>Reload the app’s HTML, CSS, and interface scripts after editing. Playback continues.</small></span></label></section>
+  <p id="settings-notice" role="status"></p>
+</dialog>
+<footer class="player">
+  <div class="now"><div class="now-art" id="now-art">♫</div><div><strong id="now-title">Nothing playing yet</strong><span id="now-detail">Find something you love.</span></div></div>
+  <div class="transport"><div class="transport-buttons"><button id="previous" aria-label="Previous">❮</button><button id="play" class="play" aria-label="Play or pause">▶</button><button id="next" aria-label="Next">❯</button></div><div class="timeline"><span id="elapsed">0:00</span><input id="seek" type="range" min="0" max="1" step=".1" value="0" aria-label="Playback position"><span id="duration">0:00</span></div></div>
+  <div class="extras"><button id="show-video" title="Show playback window" aria-label="Show playback window">▣</button><button id="fullscreen" title="Fullscreen video" aria-label="Fullscreen video">⛶</button><button id="subtitles" title="Cycle subtitles" aria-label="Cycle subtitles">CC</button><button id="audio" title="Cycle audio tracks" aria-label="Cycle audio tracks">♫</button><span>♪</span><input id="volume" type="range" min="0" max="100" value="100" aria-label="Volume"><button id="queue-toggle" title="Queue" aria-label="Show queue">☷</button></div>
+</footer>
+<div id="notice" role="status" hidden></div>
+<script src="renderer.js"></script>
+</body></html>

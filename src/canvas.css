@@ -1,0 +1,34 @@
+@property --inner-color {
+  syntax: '<color>';
+  inherits: false;
+  initial-value: #0000;
+}
+
+@property --outer-color {
+  syntax: '<color>';
+  inherits: false;
+  initial-value: #0000;
+}
+
+@property --radius {
+  syntax: '<percentage>';
+  inherits: false;
+  initial-value: 66%;
+}
+
+body {
+    background: radial-gradient(var(--inner-color) var(--radius), var(--outer-color));
+    height: 100vh;
+    margin: 0;
+}
+
+/*
+:root{color-scheme:dark;font-family:"Segoe UI",sans-serif;color:#edf2e8}
+*{box-sizing:border-box}html,body{width:100%;height:100%;margin:0;overflow:hidden;background:transparent!important}
+canvas{position:fixed;inset:0;width:100vw;height:100vh;background:transparent;touch-action:none;cursor:crosshair}
+.tools{position:fixed;top:24px;left:50%;transform:translateX(-50%);display:flex;align-items:center;gap:20px;max-width:calc(100vw - 48px);padding:13px 17px;background:rgba(21,29,22,.88);border:1px solid rgba(214,239,155,.35);border-radius:12px;box-shadow:0 8px 40px #0003;user-select:none}
+.label{display:flex;flex-direction:column;gap:4px;padding-right:8px;white-space:nowrap}.label strong{font-size:12px;font-weight:600;color:#d6ef9b}.label span{font-size:10px;color:#b1bdab}
+.opacity{display:flex;align-items:center;gap:8px;font-size:11px;white-space:nowrap}.opacity input{width:85px;accent-color:#d6ef9b}.opacity output{width:32px;font-variant-numeric:tabular-nums}
+button{font:inherit;font-size:11px;background:#d6ef9b15;border:1px solid #d6ef9b30;color:#e9efdf;padding:9px 12px;border-radius:6px;cursor:pointer;white-space:nowrap}button:hover{background:#d6ef9b30}button:focus-visible,input:focus-visible{outline:2px solid #d6ef9b;outline-offset:3px}
+@media(max-width:700px){.tools{gap:9px;padding:10px}.label span{display:none}.opacity input{width:55px}}
+*/

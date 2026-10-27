@@ -1,0 +1,10 @@
+node_modules/
+native/*.dll
+*.log
+data/
+
+# Local configuration and generated previews
+.env
+.env.*
+!.env.example
+preview.png
