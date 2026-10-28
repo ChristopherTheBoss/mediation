@@ -4,9 +4,11 @@
     --sidebar: #101213; /*#171c18*/
     --panel: #101213; /*#161a17;*/
     --line: #2a302a;
+    --line-bg-avg: #1e2521;
     --muted: #8e988f;
     --text: #ecefe6;
     --accent: #d6ef9b;
+    --play-pause-inspection-scale: 1; /* Use 6 to enlarge the icon for inspection. */
     font-family: "Segoe UI", sans-serif
 }
 
@@ -37,6 +39,7 @@ nav#searchbar {
     top: 0;
     width: 100%;
     height: 42px;
+    background: linear-gradient(to bottom, #111616, transparent); /*average of --bg and --sidebar*/
 
     input {
         pointer-events: auto;
@@ -201,7 +204,8 @@ button.primary {
 }
 
 .nav.active {
-    background: var(--bg); /*#d6ef9b11;*/
+    background: linear-gradient(to bottom, var(--line-bg-avg), var(--bg) 15%, var(--bg) 85%, var(--line-bg-avg)); /*#d6ef9b11;*/
+    border-left: 1px solid var(--line);
     color: var(--accent)
 }
 
@@ -498,6 +502,165 @@ h2 {
     gap: 22px
 }
 
+
+/* Music uses album groups; other library categories keep their media grid. */
+.grid.album-groups {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 28px;
+}
+
+.album-group {
+    min-width: 0;
+    border: 1px solid var(--line);
+    border-radius: 12px;
+    overflow: hidden;
+}
+
+.album-heading {
+    display: flex;
+    align-items: center;
+    gap: 18px;
+    padding: 20px;
+    background: #ffffff03;
+}
+
+.album-art {
+    flex: 0 0 64px;
+    height: 64px;
+    display: grid;
+    place-items: center;
+    border-radius: 9px;
+    background: radial-gradient(circle at 75% 20%, #8fa87c44, transparent 70%), #29352a;
+    color: var(--accent);
+    font-size: 30px;
+}
+
+.album-info {
+    flex: 1;
+    min-width: 0;
+}
+
+.album-title {
+    margin: 0 0 6px;
+    font-size: 19px;
+    font-weight: 500;
+    overflow-wrap: anywhere;
+}
+
+.album-detail {
+    margin: 0;
+    color: var(--muted);
+    font-size: 12px;
+    line-height: 1.6;
+    overflow-wrap: anywhere;
+}
+
+.album-play {
+    flex-shrink: 0;
+    padding: 9px 14px;
+    border: 1px solid var(--line);
+    border-radius: 7px;
+    color: var(--accent);
+    background: #ffffff04;
+}
+
+.album-tracks {
+    padding: 6px 12px 12px;
+}
+
+.album-disc {
+    margin: 16px 12px 7px;
+    color: var(--muted);
+    font-size: 11px;
+    font-weight: 500;
+    text-transform: uppercase;
+    letter-spacing: 1px;
+}
+
+.album-track {
+    display: flex;
+    align-items: center;
+    min-width: 0;
+    border-radius: 6px;
+}
+
+.album-track:hover,
+.album-track.current {
+    background: #ffffff07;
+}
+
+.album-track.current .track-title,
+.track-favorite.selected {
+    color: var(--accent);
+}
+
+.track-play {
+    flex: 1;
+    min-width: 0;
+    display: grid;
+    grid-template-columns: max(28px, var(--track-number-width, 2ch)) minmax(0, 1fr) 48px 48px;
+    align-items: center;
+    gap: 12px;
+    padding: 12px;
+    text-align: left;
+    border-radius: 6px;
+}
+
+.track-info {
+    min-width: 0;
+}
+
+.track-title,
+.track-artist {
+    display: block;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+
+.track-title {
+    font-size: 13px;
+    font-weight: 500;
+}
+
+.track-artist {
+    color: var(--muted);
+    font-size: 11px;
+    margin-top: 4px;
+}
+
+.track-number,
+.track-duration,
+.track-format {
+    color: var(--muted);
+    font-size: 11px;
+    font-variant-numeric: tabular-nums;
+}
+
+.track-number .padding-zero {
+    opacity: 0.35;
+}
+
+.track-duration {
+    text-align: right;
+}
+
+.track-favorite {
+    flex: 0 0 36px;
+    align-self: stretch;
+    border-radius: 6px;
+    color: var(--muted);
+    font-size: 18px;
+}
+
+@media (max-width: 1100px) {
+    .album-heading { gap: 12px; padding: 16px; }
+    .album-art { flex-basis: 48px; height: 48px; }
+    .album-title { font-size: 17px; }
+    .track-play { grid-template-columns: max(24px, var(--track-number-width, 2ch)) minmax(0, 1fr) 40px; gap: 8px; }
+    .track-format { display: none; }
+}
+
 .card {
     min-width: 0;
     position: relative
@@ -648,7 +811,7 @@ h2 {
     display: flex;
     align-items: center;
     justify-content: center;
-    gap: 23px;
+    gap: calc(23px + (var(--play-pause-inspection-scale) - 1) * 18px);
     margin-bottom: 9px
 }
 
@@ -658,12 +821,65 @@ h2 {
 }
 
 .transport-buttons .play {
+    position: relative;
+    /* Enlarge upward for inspection, keeping the timeline and footer in place. */
+    transform: scale(var(--play-pause-inspection-scale));
+    transform-origin: center bottom;
     background: var(--accent);
     color: #27311f;
     border-radius: 50%;
-    width: 32px;
-    height: 32px;
-    font-size: 12px
+    width: 36px;
+    height: 36px;
+    padding: 0;
+    display: grid;
+    place-items: center;
+    flex-shrink: 0;
+    font-size: 12px;
+    transition: background-color 180ms ease-out
+}
+
+:root:has(#play[data-pause-held="true"]),
+:root:has(#play[data-pause-held="true"]) * {
+    cursor: none !important
+}
+
+.transport-buttons .play[data-pause-held="true"] {
+    background-color: #ffcc4d
+}
+
+@media (prefers-reduced-motion: reduce) {
+    .transport-buttons .play {
+        transition: none
+    }
+}
+
+.play-icon {
+    width: 20.25px;
+    height: 20.25px;
+    display: block;
+    pointer-events: none;
+    fill: currentColor;
+    stroke: currentColor;
+    stroke-width: .3;
+    stroke-linejoin: round
+}
+
+.play-smile {
+    position: absolute;
+    inset: 0;
+    width: 100%;
+    height: 100%;
+    pointer-events: none;
+    fill: none;
+    stroke: currentColor;
+    stroke-width: .4;
+    stroke-linecap: round
+}
+
+.play-smile path {
+    opacity: 0;
+    stroke-dasharray: 0 1;
+    stroke-dashoffset: -.5
 }
 
 .timeline {
@@ -799,46 +1015,107 @@ input[type=range] {
 .window-drag {
     position: fixed;
     inset: 8px 138px auto 0;
-    height: 20px;
+    height: 28px;
     z-index: 10;
     app-region: drag;
     -webkit-app-region: drag;
-    user-select: none
+    user-select: none;
+    cursor: grab; /* doesn't work */
 }
 
 .window-controls {
     position: fixed;
     top: 0;
     right: 0;
-    height: 28px;
+    height: 42px;
     display: flex;
-    z-index: 11;
+    z-index: 33;
     app-region: no-drag;
     -webkit-app-region: no-drag;
-    background: var(--bg)
+    opacity: 0.66;
+    transition: opacity 100ms ease;
+    /* Keep a stable surface when child transitions finish on Windows. */
+    transform: translateZ(0);
+    isolation: isolate;
+}
+
+.window-controls:hover {
+    opacity: 1;
 }
 
 .window-controls button {
+    position: relative;
     display: grid;
     place-items: center;
     width: 46px;
-    height: 28px;
-    font: 16px "Segoe UI", sans-serif;
-    color: var(--muted);
+    height: 42px;
+    color: var(--text);
+    background: transparent;
     border-radius: 0;
+    filter: none;
     app-region: no-drag;
-    -webkit-app-region: no-drag
+    -webkit-app-region: no-drag;
+}
+
+/* Fade a static fill instead of repainting the button's background color. */
+.window-controls button::before {
+    content: "";
+    position: absolute;
+    inset: 0;
+    z-index: 0;
+    background: #ffffff16;
+    opacity: 0;
+    pointer-events: none;
+    transition: opacity 500ms ease;
+    will-change: opacity;
 }
 
 .window-controls button:hover {
-    background: #ffffff16;
-    color: var(--text);
-    filter: none
+    filter: none;
 }
 
-#window-close:hover {
-    background: #c42b1c;
-    color: white
+.window-controls button:hover::before {
+    opacity: 1;
+}
+
+#window-close::before {
+    background: #cf3229;
+}
+
+.window-icon {
+    position: relative;
+    z-index: 1;
+    display: block;
+    width: 12px;
+    height: 12px;
+    color: var(--text);
+    pointer-events: none;
+    transform: scale(0.75);
+    stroke-width: 1;
+    transition: transform 500ms ease, color 500ms ease, stroke-width 250ms ease;
+    will-change: transform;
+}
+
+.window-controls button:hover .window-icon {
+    transform: scale(1);
+}
+
+#window-minimize:hover .window-icon {
+    transform: scale(0.5, 1) translateY(2px);
+}
+
+#window-close:hover .window-icon {
+    color: black;
+    stroke-width: 1.5;
+}
+
+.window-icon-restore,
+#window-maximize[data-maximized="true"] .window-icon-maximize {
+    display: none;
+}
+
+#window-maximize[data-maximized="true"] .window-icon-restore {
+    display: block;
 }
 
 #queue-panel {

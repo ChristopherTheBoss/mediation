@@ -38,6 +38,30 @@ The current scrollbar width is 10 px, with a transparent 2 px border around the 
 - Use transitions to make state changes readable without delaying interaction.
 - Preserve visible keyboard focus on interactive controls.
 
+## Music and metadata
+
+- Group the Music view by album title and album artist, with track artist as a fallback. Keep untagged folders separate by full path.
+- Order album tracks by disc and track numbers, with a natural title sort when numbers are missing. Show track artists for compilations.
+- Make album and track playback use the displayed album order. Keep favorites attached to individual files.
+- Search embedded metadata as well as filenames and folders. Render metadata as text.
+- Keep unsupported or damaged tags from preventing a file from appearing in the library. Filename fallback must remain available.
+
+## Playback icon animation
+
+- Use upper and lower touching SVG paths for play, with duplicate corners initially on the left edge. Overlap tip retreat with those corners opening into the bar, keeping the filled area steady as the shape translates right. Keep the retreating nose pointed while the contour becomes a bar; begin separating the overlapping paths during the end of redistribution.
+- Use 222.5 ms for each phase, with 25 ms of overlap: redistribution runs from 0 to 222.5 ms, and separation from 197.5 to 420 ms. Add their independent vertex displacements so both continue throughout the overlap. Keep durations, overlap, and easings tunable, and reverse from the current shape when interrupted.
+- Scale each pause bar/eye to 88% about its own center; keep center spacing and held translations independent of its size.
+- Follow confirmed playback state; progress events must not restart the animation. Keep the button hit area fixed and update its accessible Play/Pause label immediately.
+- While playing, right-click and hold the transport button to round the pause bars, lift them slightly, and spread them farther apart. Fade the held face background to yellow (#ffd84d), returning to the normal accent on release. Grow seven shallow, concentric ROYGBIV smile arcs from their centers outward with the held pose, and retract them on release. Use a relaxed curve and thin, closely packed bands, ordered red outside to violet inside. Hide the app cursor during the hold and restore it when the hold ends. Animate the held pose independently and return from its current appearance on release. Handle release outside the button, pointer cancellation, capture loss, focus loss, hidden pages, and playback stopping; keep the button hit area fixed.
+- Honor reduced-motion preferences by showing the destination icon directly.
+
+## Window control animation
+
+- Keep the three button hit areas fixed while animating their icons. Decorative layers must not receive pointer input.
+- Keep the controls on a stable composited surface. Animate highlight opacity on a separate, static background layer instead of transitioning the button background color.
+- Retain the small highlight and icon layers across transitions; scope layer hints to these controls rather than the whole interface.
+- Name transition properties explicitly. Preserve smooth reversals, keyboard focus, accessible labels, and the maximize/restore state.
+
 ## Window border feedback
 
 - Use the muted startup accent for the normal window border.
@@ -52,7 +76,8 @@ The current scrollbar width is 10 px, with a transparent 2 px border around the 
 ## Settings organization
 
 - Put folder management and rescanning under **Settings → Library**.
-- Put custom libmpv selection, developer canvas, developer tools, and the refresh-button toggle under **Settings → Developer**.
+- Put track-number padding preferences under **Settings → Music**. Apply changes immediately and persist them across restarts.
+- Put custom libmpv selection, developer canvas, developer tools, and the Developer mode toggle under **Settings → Developer**. Developer mode shows Refresh app and enables F12 to open or focus the existing DevTools. Keep F12 working in text fields and Settings; pressing it in DevTools must keep them open.
 - Keep routine browsing uncluttered by setup and development actions.
 - Keep playback status visible in the sidebar.
 - Settings should support keyboard navigation, close with Escape, and return focus to its opening button.

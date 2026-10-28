@@ -7,6 +7,7 @@ contextBridge.exposeInMainWorld('reel',{
   openCanvas:()=>invoke('developer:open'),
   openDevTools:()=>invoke('developer:tools'),
   setRefreshButton:enabled=>invoke('developer:refresh-toggle',enabled),
+  setTrackNumberPadding:enabled=>invoke('music:padding-toggle',enabled),
   refreshInterface:()=>invoke('developer:refresh'),
   library:()=>invoke('library:get'),addFolders:()=>invoke('library:add'),scan:()=>invoke('library:scan'),
   removeFolder:folder=>invoke('library:remove',folder),favorite:id=>invoke('library:favorite',id),

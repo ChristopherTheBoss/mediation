@@ -8,3 +8,11 @@ data/
 .env.*
 !.env.example
 preview.png
+
+# Rust build output
+backend/target/
+native/mumedia-library.exe
+native/mumedia-library
+
+# Machine-local Windows shortcuts
+*.lnk

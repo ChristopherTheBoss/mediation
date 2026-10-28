@@ -1,20 +1,24 @@
-
 const {test}=require('node:test');
 const assert=require('node:assert/strict');
-const fs=require('node:fs/promises');
+const fs=require('node:fs');
 const path=require('node:path');
-const {scan}=require('../src/library.cjs');
-test('scan recognizes music/video, handles uppercase extensions, skips non-media and deduplicates overlapping folders',async t=>{
-  const root=await fs.mkdtemp(path.join(__dirname,'reel-test-'));t.after(()=>fs.rm(root,{recursive:true,force:true}));
-  await fs.mkdir(path.join(root,'Album'));
-  await fs.writeFile(path.join(root,'Album','One.FLAC'),'sample');
-  await fs.writeFile(path.join(root,'Film.mkv'),'sample');
-  await fs.writeFile(path.join(root,'notes.txt'),'not media');
-  const result=await scan([root,path.join(root,'Album')]);
-  assert.equal(result.items.length,2);assert.deepEqual(new Set(result.items.map(x=>x.kind)),new Set(['music','video']));
-  assert.equal(result.warnings.length,0);
-  assert.equal((await scan([root])).items[0].id,result.items[0].id);
+const crypto=require('node:crypto');
+const {fixture}=require('./helpers/backend.cjs');
+test('Rust scans music/video and preserves the JavaScript path-based IDs',async t=>{
+  const f=fixture(t);fs.mkdirSync(path.join(f.media,'Album'));
+  const song=path.join(f.media,'Album','Été_🎵.FLAC');fs.writeFileSync(song,'audio');
+  fs.writeFileSync(path.join(f.media,'Film.mkv'),'video');fs.writeFileSync(path.join(f.media,'notes.txt'),'ignore');
+  const {backend}=await f.open();
+  const library=await backend.call('folders.add',{folders:[f.media,path.join(f.media,'Album')]});
+  assert.equal(library.items.length,2);assert.deepEqual(new Set(library.items.map(item=>item.kind)),new Set(['music','video']));
+  const identity=process.platform==='win32'?song.toLowerCase():song;
+  assert.equal(library.items.find(item=>item.kind==='music').id,crypto.createHash('sha256').update(identity).digest('hex').slice(0,24));
+  assert.equal(library.warnings.length,0);assert.equal(library.hasIndex,true);
+  assert.deepEqual((await backend.call('library.scan')).items,library.items);
 });
-test('unavailable folders produce a warning without hiding accessible media',async()=>{
-  const result=await scan([path.join(__dirname,'reel-missing-'+Date.now())]);assert.equal(result.items.length,0);assert.equal(result.warnings.length,1);
+test('Rust reports missing folders while retaining accessible media',async t=>{
+  const f=fixture(t);fs.writeFileSync(path.join(f.media,'Song.mp3'),'audio');
+  const {backend}=await f.open();
+  const library=await backend.call('folders.add',{folders:[f.media,path.join(f.root,'missing')]});
+  assert.equal(library.items.length,1);assert.equal(library.warnings.length,1);
 });

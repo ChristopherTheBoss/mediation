@@ -1,22 +1,34 @@
 # µmedia
 
-A first Windows x64 desktop version of a music and video library. The interface and application logic are JavaScript; playback calls libmpv directly through Koffi. No Lua scripts.
+A first Windows x64 desktop version of a music and video library. The interface and playback controls use JavaScript; the library backend uses Rust and SQLite. Playback calls libmpv directly through Koffi. No Lua scripts.
 
-Interface decisions are documented in [UI guidelines](UI_GUIDELINES.md).
+Interface decisions are documented in [UI guidelines](UI_GUIDELINES.md). Outstanding work and decisions are tracked in [issues.md](issues.md).
 
 ## Open it
 
-Double-click **Start µmedia.cmd**. Node.js 22.12 or later is required. JavaScript dependencies, Electron, and a libmpv DLL have already been downloaded in this working folder.
+Double-click **Start µmedia.cmd**. Node.js 22.12 or later is required. JavaScript dependencies, Electron, a libmpv DLL, and the compiled Rust backend are already available in this working folder.
 
 For a fresh source checkout:
 
-1. Run `npm run setup` to install dependencies and the Electron runtime.
+1. Install Rust 1.89 or newer and its C/C++ build tools (on Windows MSVC, the Visual Studio Build Tools C++ workload and Windows SDK). Run `npm run setup` to install JavaScript dependencies, Electron, and build the Rust backend.
 2. Put a Windows x64 libmpv DLL in native/, or choose it using **Settings → Developer → Choose libmpv**.
 3. Run `npm start`, or double-click **Start µmedia.cmd**.
 
-The launcher saves your media index, folder list, favorites, resume positions, and libmpv selection in **data/library.sqlite** beside the app, using Electron's built-in SQLite support. Running npm start directly uses Electron's standard application-data location, unless REEL_DATA_DIR is set.
+The launcher saves your media index, folder list, favorites, resume positions, and libmpv selection in **data/library.sqlite** beside the app, using the Rust backend’s bundled SQLite. Running npm start directly uses Electron's standard application-data location, unless REEL_DATA_DIR is set.
 
-On the first launch after this update, µmedia imports data/library.json automatically and leaves that file unchanged as a backup. The import runs only once. After the first scan, startup loads the saved index directly; use **Rescan** after files change. A temporarily unavailable drive or folder retains its cached entries, favorites, and resume positions. Removing a folder removes its entries from the active library without deleting files. To back up the current library, close µmedia and copy library.sqlite.
+The Rust backend opens existing SQLite libraries directly. On the first launch with an older JSON library, µmedia imports data/library.json automatically and leaves that file unchanged as a backup. The import runs only once. After the first scan, startup loads the saved index directly; use **Rescan** after files change. A temporarily unavailable drive or folder retains its cached entries, favorites, and resume positions. Removing a folder removes its entries from the active library without deleting files. To back up the current library, close µmedia and copy library.sqlite.
+
+## Taskbar shortcut
+
+Use **µmedia.lnk** in the project folder. Right-click it, choose **Show more options** if needed, then **Pin to taskbar**. It targets Electron directly, uses the same data/ library as Start µmedia.cmd, checks the Rust backend before opening, and starts without a command window. Startup failures point to data/startup.log.
+
+Run **npm run shortcut** to recreate the shortcut after moving the checkout or editing src/assets/mumedia.svg. The generator exports a PNG and multi-size Windows icon, assigns the same application identity as the running windows, and shows the shortcut in Explorer. The shortcut contains machine-specific absolute paths and is ignored by Git.
+
+## Rust backend
+
+The library now runs in a separate Rust process. Electron keeps the interface, windows, playback queue, and libmpv bindings. Scanning, Steam import, favorites, settings, and SQLite storage belong to Rust. Existing data paths and media IDs are preserved.
+
+Run `npm run build:backend` after editing Rust; `npm start` also rebuilds a missing or stale executable. Read the [backend guide](backend/README.md) for setup, a code-reading path, Rust concepts, the command protocol, and data compatibility.
 
 ## First use
 
@@ -24,6 +36,7 @@ On the first launch after this update, µmedia imports data/library.json automat
 - Browse Everything, Music, Videos, or Favorites. Search by filename, folder, or format.
 - Click a tile to play. The current filtered collection becomes the queue.
 - Clicking a video starts fullscreen playback through the vignette transition. Music plays with the playback window hidden.
+- Pause captures the shared audio/video timestamp and slows playback linearly to 0.25× over 220 ms while fading audio out, then pauses and seeks back to that point. Resume rewinds by the area under the acceleration curve (137.5 ms at normal speed), then ramps from 0.25× to normal speed with a volume fade-in over 220 ms. Volume envelopes run natively through a temporary labeled FFmpeg afade filter in libmpv, with a cubic curve: fast attenuation on Pause and a late rise on Resume. The graph uses fix-pts=yes to keep its sample clock relative while preserving media timestamps; its duration is the integrated media distance of the speed ramp. JavaScript coordinates speed, seeking, and filter cleanup rather than writing the volume property on a timer. Pitch correction is disabled so pitch follows speed. Rewind timing is approximate because decoder frames and output buffers do not follow speed changes instantaneously. Audio buffering is reduced to 20 ms and resampler output chunks to 5 ms for responsiveness; device buffering can be larger. Near the beginning, the lead-in is clamped to the available audio/video. The volume slider stays at your chosen level. Pressing Play during fade-out cancels the pending pause; pressing Pause during fade-in fades out from the current gain. Nonseekable streams fade without rewinding.
 - The bottom bar provides pause, previous/next, seeking, volume, subtitle/audio track cycling, fullscreen, and a queue.
 - Closing the video window hides it and pauses playback. Reopen it with the playback-window button.
 - Rescan after files change on disk. Removing a folder from the library keeps the files on disk.
@@ -31,6 +44,22 @@ On the first launch after this update, µmedia imports data/library.json automat
 Library-window shortcuts: Space for play/pause, left/right arrows to seek ten seconds, and F11 for video fullscreen. Shortcuts are ignored while typing or focusing a control. Native video-window keyboard routing can vary; the main-window fullscreen button remains available.
 
 Indexed extensions: MP3, FLAC, M4A, AAC, OGG, OPUS, WAV, WMA, AIFF, ALAC, MP4, MKV, WEBM, AVI, MOV, M4V, WMV, TS, MTS, MPEG, MPG. Codec support depends on libmpv.
+
+## Play/pause animation
+
+The main transport icon uses two touching SVG paths and a local Anime.js timeline: triangle → overlapping bar → separated pause bars. The nose retreats as the left-edge corners open outward, redistributing the triangle’s area into the bar while the contour translates right. Pausing reverses the sequence. Actual playback changes the icon; repeated progress updates do not restart it. Toggling again mid-animation reverses from the displayed shape. Reduced-motion preferences switch directly to the destination icon.
+
+Tune the base durations and easings in PLAY_PAUSE_MOTION at the top of src/play-pause.js (222.5 ms redistribution, 222.5 ms separation, with 25 ms of overlap: 420 ms total). Separation starts at 197.5 ms, before redistribution finishes at 222.5 ms. The two progress values contribute independent vertex displacements so neither phase cuts the other off. Tip retreat, bar growth, and rightward translation share progress so redistribution preserves the filled area; separation adds its own movement during the overlap. The button is at its normal 36 px size. Each bar/eye is scaled to 88% in width and height around its own center, preserving center spacing; tune PLAY_PAUSE_EYE_SCALE in src/play-pause.js. Both inspection multipliers default to 1. To inspect the motion, set PLAY_PAUSE_TIME_SCALE to 10 for a 4.2-second transition and --play-pause-inspection-scale in src/style.css to 6 for a 216 px button. Geometry is defined in the same file. The duplicate corners begin on the left edge, then open while the tip moves inward. The intermediate silhouette keeps a pointed nose until it joins the growing bar. Anime.js is loaded from the installed local dependency; the interface works offline and keeps its existing content policy. Its MIT license is in licenses/animejs-LICENSE.txt. Refresh the interface to load these changes while playback continues.
+
+While a track is playing, hold the right mouse button on the transport button to round the pause bars, lift them slightly, and spread them farther apart. The held face background fades to sunny yellow (#ffd84d) and returns to the normal accent on release. The cursor is hidden within the app while holding and restored on release. Release to return smoothly. Release outside the button, loss of focus, cancellation, or paused/ended playback clears the held pose. Seven shallow, concentric rainbow smile arcs grow from their centers while held and retract on release. Red is outermost, followed by orange, yellow, green, blue, indigo, and violet. The arcs use a relaxed 88-degree span, 0.4-unit strokes at 0.41-unit radial spacing, and normalized dash patterns to reveal all seven evenly. This decoration uses a separate 180 ms reversible animation and honors reduced motion. Tune PLAY_PAUSE_HOLD in src/play-pause.js.
+
+## Music tags and albums
+
+Rust reads embedded title, artist, album, album artist, genre, year, track/disc numbers and totals, and available audio duration. MP3/ID3, FLAC, M4A/MP4, and Ogg/Opus are supported through Lofty, with best-effort reads for other supported containers. MP4 video tags are also read. Unsupported, missing, or damaged metadata falls back to filenames; media files are never modified.
+
+Open **Music** to browse album groups and their tracks. Album title plus album artist (falling back to track artist) identifies a tagged album. Disc and track numbers control playback order. Untagged music is grouped by its full folder path, so unrelated folders with the same name stay separate. **Play album** plays the visible tracks in that group; clicking a track queues that album from the selected track. Search includes artist, album, genre, year, and path. Favorites remain attached to individual tracks. Everything, Videos, and Games keep the existing tile layout.
+
+Schema version 3 adds cached tags and durations. Existing libraries upgrade automatically and run one scan to fill metadata, preserving file IDs, favorites, settings, and resume positions. Later launches load the tagged index directly. Use **Rescan library** after changing tags in another program. Track artwork and tag editing are future work. **Settings → Music → Pad track numbers with zeros** switches leading-zero padding on or off immediately. It is enabled by default and saved across restarts.
 
 ## Games and Steam import
 
@@ -42,11 +71,15 @@ This imports locally recorded Steam installations, including any tools or softwa
 
 ## Settings
 
-Open **Settings** at the bottom of the sidebar. Under **Library**, **Add folders** connects media folders and **Rescan library** refreshes the index. Under **Developer**, **Choose libmpv** selects a custom DLL and **Developer canvas** opens the transparent drawing window, and **Open developer tools** opens the library’s Chromium developer tools in a separate window; the bundled library is detected automatically. Playback status is shown in both Settings and the sidebar. Close Settings with its close button or Escape.
+Open **Settings** at the bottom of the sidebar. The **Donation** submenu has a project-support page, ready for donation options to be added. Under **Library**, **Add folders** connects media folders and **Rescan library** refreshes the index. Under **Developer**, **Choose libmpv** selects a custom DLL and **Developer canvas** opens the transparent drawing window, and **Open developer tools** opens the library’s Chromium developer tools in a separate window; the bundled library is detected automatically. Playback status is shown in both Settings and the sidebar. Close Settings with its close button or Escape.
 
 
 
-Enable **Settings → Developer → Show refresh button** to display **Refresh app** in the library header. It reloads HTML, CSS, and renderer JavaScript from disk without using the cache. Playback continues and the toggle is saved across restarts. Changes to the main process or preload still require restarting the app.
+Enable **Settings → Developer → Developer mode** to display **Refresh app** in the library header and enable **F12** to open or focus the existing detached DevTools. F12 works while typing or using Settings and keeps DevTools open when pressed in their frontend. This reuses the existing saved refresh-button preference. It reloads HTML, CSS, and renderer JavaScript from disk without using the cache. Playback continues and the toggle is saved across restarts. Changes to the main process or preload still require restarting the app.
+
+## Interface color output
+
+On Windows, Chromium’s interface output is explicitly set to sRGB to address app-wide differences between CSS colors and desktop color-picker readings. This is an app-only display-profile override; native libmpv playback has its own rendering path. A full quit and restart is required after changing this startup option. Renderer refresh only reloads the interface files. Confirm the result with the desktop color picker on the affected monitor.
 
 ## Window border accent
 
@@ -110,11 +143,11 @@ Validation: fourteen automated tests pass. Live libmpv checks verified the initi
 
 ## Current scope
 
-This version uses filenames and folder names as library information. Artwork is a visual placeholder. Album/artist tags, thumbnails, editable saved playlists, automatic folder watching, installer packaging, and video embedded in the library window are future work. The queue is session-only; favorites and resume positions persist.
+Embedded metadata supplies track and album information, with filename/folder fallbacks. Artwork is a visual placeholder. Tag editing, embedded artwork, thumbnails, editable saved playlists, automatic folder watching, installer packaging, and video embedded in the library window are future work. The queue is session-only; favorites and resume positions persist.
 
 ## Validation
 
-Run `npm test` and `npm run check`. Thirty-five automated tests cover persistence, migration, indexing, Steam import, interface behavior, fullscreen transitions, and scaling. SQLite checks include one-time JSON import, unchanged backups, reopening saved data, offline folders, returning files, transaction rollback, and schema-version protection. A two-launch Electron check verified migration and cached media startup without scanning. A separate two-launch Electron check imported 55 real Steam entries, rendered the Games view, preserved favorites, verified the Steam launch URL without launching a game, rejected game IDs from the libmpv queue, and deduplicated rescans.
+Run `npm test` and `npm run check`. Sixteen Rust tests and seventy-eight JavaScript tests cover persistence, migration, indexing, Steam import, process communication, interface behavior, fullscreen transitions, and scaling. SQLite checks include one-time JSON import, unchanged backups, reopening saved data, offline folders, returning files, transaction rollback, and schema-version protection. A two-launch Electron check verified migration and cached media startup without scanning. A separate two-launch Electron check imported 55 real Steam entries, rendered the Games view, preserved favorites, verified the Steam launch URL without launching a game, rejected game IDs from the libmpv queue, and deduplicated rescans.
 
 Desktop integration checks cover folder import, search, audio/video playback, pause, seek, volume, previous/next, resume positions, and automatic queue advance. Video was visually verified in the actual playback window after the black-screen fix, including after resize, fullscreen, hide, and reopen. The desktop verification used normal Electron sandbox settings. Test media were generated WAV and MP4 files.
 
@@ -124,14 +157,21 @@ If you had the previous version open, quit µmedia using its main library window
 
 ## Source layout
 
-- src/main.cjs: desktop windows, library operations, persistence, and queue
+- src/main.cjs: desktop windows, library command routing, and playback queue
+- src/backend.cjs: private process connection to the Rust library backend
 - src/mpv.cjs: libmpv C API bindings
 - src/video-surface.cjs: native Windows video surface and resize handling
-- src/library.cjs: folder scanning and media identification
-- src/database.cjs: SQLite schema, cached media and games, saved state, and one-time JSON migration
-- src/steam.cjs: KeyValues parsing, Steam detection, library and appmanifest import
+- backend/src/scanner.rs: folder scanning and stable media identification
+- backend/src/metadata.rs: read-only embedded tags and audio duration through Lofty
+- backend/src/store.rs and schema.sql: SQLite storage and one-time JSON migration
+- backend/src/steam.rs and keyvalues.rs: Steam detection, library and appmanifest import
+- backend/src/service.rs and main.rs: typed commands and JSON process protocol
+- scripts/: Rust build and test helpers
 - src/preload.cjs: interface-to-desktop bridge
 - src/index.html, src/style.css, src/renderer.js: interface
+- src/play-pause.js: staged SVG transport animation and timing
+- src/developer-tools.cjs: developer-mode F12 handling and DevTools focus
+- src/windows-shortcut.cjs and scripts/create-shortcut.cjs: Windows launcher, taskbar identity, icon export, and shortcut creation
 - test/: automated checks
 
 The renderer has Node integration disabled, context isolation and sandboxing enabled, a local-only content policy, and a fixed set of desktop operations. Playback paths are restricted to indexed items. Existing mpv configuration and scripts are disabled.

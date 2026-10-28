@@ -1,0 +1,16 @@
+CREATE TABLE IF NOT EXISTS settings (key TEXT PRIMARY KEY, value TEXT NOT NULL);
+CREATE TABLE IF NOT EXISTS folders (path TEXT PRIMARY KEY, ordinal INTEGER NOT NULL);
+CREATE TABLE IF NOT EXISTS media (
+ id TEXT PRIMARY KEY, path TEXT UNIQUE, title TEXT NOT NULL DEFAULT '', folder TEXT NOT NULL DEFAULT '',
+ kind TEXT CHECK(kind IN ('music','video')), format TEXT NOT NULL DEFAULT '', bytes REAL NOT NULL DEFAULT 0,
+ modified REAL NOT NULL DEFAULT 0, present INTEGER NOT NULL DEFAULT 0 CHECK(present IN (0,1))
+);
+CREATE TABLE IF NOT EXISTS favorites (media_id TEXT PRIMARY KEY REFERENCES media(id));
+CREATE TABLE IF NOT EXISTS positions (media_id TEXT PRIMARY KEY REFERENCES media(id), seconds REAL NOT NULL CHECK(seconds >= 0));
+CREATE INDEX IF NOT EXISTS media_browse ON media(present,kind,title);
+CREATE TABLE IF NOT EXISTS games (
+ id TEXT PRIMARY KEY, appid TEXT NOT NULL UNIQUE, title TEXT NOT NULL, path TEXT NOT NULL, library TEXT NOT NULL,
+ manifest TEXT NOT NULL, bytes REAL NOT NULL, modified REAL NOT NULL, buildid TEXT NOT NULL, state_flags INTEGER NOT NULL,
+ installed INTEGER NOT NULL CHECK(installed IN (0,1)), active INTEGER NOT NULL CHECK(active IN (0,1))
+);
+PRAGMA user_version=2;

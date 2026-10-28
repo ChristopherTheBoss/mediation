@@ -3,85 +3,52 @@ const assert=require('node:assert/strict');
 const fs=require('node:fs');
 const path=require('node:path');
 const {DatabaseSync}=require('node:sqlite');
-const {LibraryDatabase}=require('../src/database.cjs');
-function fixture(t) {
- const root=fs.mkdtempSync(path.join(__dirname,'reel-db-'));
- const file=path.join(root,'library.sqlite'),legacy=path.join(root,'library.json');
- let db;
- t.after(()=>{db?.close();fs.rmSync(root,{recursive:true,force:true});});
- return {root,file,legacy,open(){return db=new LibraryDatabase(file,legacy);},close(){db.close();db=null;}};
-}
-function item(root,name='Film.mp4') {
- return {id:name,path:path.join(root,name),title:name,folder:path.basename(root),kind:'video',format:'MP4',bytes:10,modified:1};
-}
-test('imports JSON once, preserves backup and reopens favorites, positions and index',t=>{
- const f=fixture(t),media=item(f.root);
- const state={folders:[f.root],favorites:[media.id],positions:{[media.id]:45},dll:'C:\\libmpv.dll'};
- const original=JSON.stringify(state);fs.writeFileSync(f.legacy,original);
- let db=f.open();assert.deepEqual(db.readState(),state);assert.equal(db.hasIndex(),false);
- db.updateIndex([media],[f.root]);assert.equal(db.hasIndex(),true);
- assert.equal(fs.readFileSync(f.legacy,'utf8'),original);
- db.saveState({...state,dll:'new.dll'});f.close();fs.writeFileSync(f.legacy,'invalid');
- db=f.open();assert.deepEqual(db.getMedia(),[media]);assert.equal(db.readState().dll,'new.dll');
- assert.deepEqual(db.readState().positions,state.positions);
- assert.deepEqual(db.db.prepare('PRAGMA foreign_key_check').all(),[]);
-});
-test('malformed legacy data stays intact and migration can be retried',t=>{
- const f=fixture(t);fs.writeFileSync(f.legacy,'invalid');
- assert.throws(()=>new LibraryDatabase(f.file,f.legacy),/preserved/);
- assert.equal(fs.readFileSync(f.legacy,'utf8'),'invalid');
- fs.writeFileSync(f.legacy,'{"folders":["music"]}');
- assert.deepEqual(f.open().readState().folders,['music']);
-});
-test('rescans update metadata while retaining favorites and resume for returning files',t=>{
- const f=fixture(t),db=f.open(),media=item(f.root);
- db.updateIndex([media],[f.root]);
- const state={folders:[f.root],favorites:[media.id],positions:{[media.id]:12},dll:''};db.saveState(state);
- db.updateIndex([{...media,title:'Updated'}],[f.root]);
- assert.equal(db.getMedia()[0].title,'Updated');assert.deepEqual(db.readState(),state);
- db.updateIndex([],[f.root]);assert.deepEqual(db.getMedia(),[]);
- db.updateIndex([media],[f.root]);assert.deepEqual(db.readState(),state);
-});
-test('unreadable paths retain cached media but explicit folder removal and boundary matches do not',t=>{
- const f=fixture(t),db=f.open(),folder=path.join(f.root,'music'),sibling=path.join(f.root,'music-extra');
- const a=item(folder,'a.mp4'),b=item(sibling,'b.mp4');
- db.updateIndex([a,b],[f.root]);
- db.updateIndex([],[f.root],[folder]);assert.deepEqual(db.getMedia(),[a]);
- db.updateIndex([],[sibling],[f.root]);assert.deepEqual(db.getMedia(),[]);
- db.updateIndex([a],[folder]);db.updateIndex([],[],[folder]);assert.deepEqual(db.getMedia(),[]);
-});
-test('failed index transaction rolls back all changes',t=>{
- const f=fixture(t),db=f.open(),media=item(f.root);db.updateIndex([media],[f.root]);
- assert.throws(()=>db.updateIndex([{...media,title:'Changed'},{...item(f.root,'bad'),kind:'invalid'}],[f.root]));
- assert.deepEqual(db.getMedia(),[media]);
-});
-test('rejects newer schema without overwriting it',t=>{
- const f=fixture(t),raw=new DatabaseSync(f.file);raw.exec('PRAGMA user_version=99');raw.close();
- assert.throws(()=>new LibraryDatabase(f.file,f.legacy),/newer version/);
- const verify=new DatabaseSync(f.file);assert.equal(verify.prepare('PRAGMA user_version').get().user_version,99);verify.close();
-});
+const {fixture}=require('./helpers/backend.cjs');
 
-test('v1 schema upgrades preserve existing media, favorites and positions',t=>{
- const f=fixture(t),db=f.open(),media=item(f.root);
- db.updateIndex([media],[f.root]);
- const state={folders:[f.root],favorites:[media.id],positions:{[media.id]:12},dll:'custom.dll'};
- db.saveState(state);db.db.exec('DROP TABLE games; PRAGMA user_version=1;');f.close();
- const reopened=f.open();assert.deepEqual(reopened.readState(),state);assert.deepEqual(reopened.getMedia(),[media]);
- assert.equal(reopened.db.prepare('PRAGMA user_version').get().user_version,2);assert.deepEqual(reopened.getGames(),[]);
+test('Rust imports JSON once and persists state across process restarts without changing its backup',async t=>{
+  const f=fixture(t),file=path.join(f.data,'library.json');
+  const original=JSON.stringify({folders:[f.media],favorites:['a'],positions:{a:45},dll:'custom.dll'});
+  fs.writeFileSync(file,original);
+  let {backend,library}=await f.open();assert.equal(library.state.positions.a,45);assert.equal(library.state.dll,'custom.dll');
+  await backend.call('settings.set',{key:'developer_refresh_button',value:true});await backend.close();
+  fs.writeFileSync(file,original);({backend,library}=await f.open());
+  assert.deepEqual(library.state.favorites,['a']);assert.equal(library.settings.developer_refresh_button,'1');
+  assert.equal(fs.readFileSync(file,'utf8'),original);
+  await backend.close();fs.writeFileSync(file,'invalid');
+  const third=await f.open();assert.deepEqual(third.library.state.positions,{a:45});
 });
-test('Steam records persist separately and rescans preserve offline games and favorites',t=>{
- const f=fixture(t),db=f.open(),library=path.join(f.root,'Steam');
- const game={...item(library,'Game'),id:'steam:100',appid:'100',kind:'game',folder:'Steam',format:'STEAM',library,manifest:path.join(library,'steamapps','appmanifest_100.acf'),buildid:'10',stateFlags:4,installed:true};
- const source=path.join(library,'steamapps','libraryfolders.vdf');
- const result={games:[game],libraries:[library],unreadable:[]};
- db.updateGames(result,source);db.saveState({folders:[],favorites:[game.id],positions:{},dll:''});
- assert.deepEqual(db.getGames(),[game]);assert.deepEqual(db.getMedia(),[]);f.close();
- const reopened=f.open();assert.deepEqual(reopened.getGames(),[game]);assert.equal(reopened.setting('steam_source'),source);
- reopened.updateIndex([],[]);assert.deepEqual(reopened.getGames(),[game]);
- reopened.updateGames({...result,games:[],unreadable:[path.join(library,'steamapps')]},source);
- assert.deepEqual(reopened.getGames(),[{...game,installed:false}]);
- reopened.updateGames({...result,games:[],unreadable:[game.manifest]},source);assert.deepEqual(reopened.getGames(),[{...game,installed:false}]);
- reopened.updateGames({...result,games:[]},source);assert.deepEqual(reopened.getGames(),[]);
- reopened.updateGames(result,source);assert.deepEqual(reopened.readState().favorites,[game.id]);
- reopened.updateGames({games:[],libraries:[],unreadable:[library]},source);assert.deepEqual(reopened.getGames(),[]);
+test('Rust reads the existing Electron SQLite schema with index, favorites and resume intact',async t=>{
+  const f=fixture(t),file=path.join(f.data,'library.sqlite'),db=new DatabaseSync(file);
+  db.exec(fs.readFileSync(path.join(__dirname,'fixtures/library-v2.sql'),'utf8'));
+  db.prepare('INSERT INTO settings VALUES (?,?)').run('legacy_imported','1');
+  db.prepare('INSERT INTO settings VALUES (?,?)').run('index_initialized','1');
+  db.prepare('INSERT INTO settings VALUES (?,?)').run('dll','existing.dll');
+  db.prepare('INSERT INTO folders VALUES (?,?)').run(f.media,0);
+  const item={id:'old-id',path:path.join(f.media,'Movie.mp4'),title:'Existing film',folder:'Media',kind:'video',format:'MP4',bytes:100,modified:1000};
+  db.prepare('INSERT INTO media VALUES (?,?,?,?,?,?,?,?,1)').run(...Object.values(item));
+  db.prepare('INSERT INTO favorites VALUES (?)').run(item.id);db.prepare('INSERT INTO positions VALUES (?,?)').run(item.id,72);db.close();
+  const {backend,library}=await f.open();
+  assert.equal(library.hasIndex,false);assert.deepEqual(library.items,[{...item,tags:{},duration:null}]);assert.deepEqual(library.state.favorites,[item.id]);assert.equal(library.state.positions[item.id],72);
+  await backend.close();const verify=new DatabaseSync(file);assert.deepEqual(verify.prepare('PRAGMA foreign_key_check').all(),[]);verify.close();
+});
+test('invalid legacy JSON is preserved and can be corrected for a later startup',async t=>{
+  const f=fixture(t),file=path.join(f.data,'library.json');fs.writeFileSync(file,'invalid');
+  await assert.rejects(f.open(),/preserved/);assert.equal(fs.readFileSync(file,'utf8'),'invalid');
+  fs.writeFileSync(file,'{"folders":[]}');const {library}=await f.open();assert.deepEqual(library.state.folders,[]);
+});
+test('backend rejects newer schemas without changing their version',async t=>{
+  const f=fixture(t),file=path.join(f.data,'library.sqlite'),db=new DatabaseSync(file);db.exec('PRAGMA user_version=99');db.close();
+  await assert.rejects(f.open(),/newer version/);
+  const verify=new DatabaseSync(file);assert.equal(verify.prepare('PRAGMA user_version').get().user_version,99);verify.close();
+});
+test('playback persistence cannot undo library edits or developer settings',async t=>{
+  const f=fixture(t);fs.writeFileSync(path.join(f.media,'Song.flac'),'audio');
+  const {backend}=await f.open();let library=await backend.call('folders.add',{folders:[f.media]});const id=library.items[0].id;
+  await backend.call('favorites.toggle',{id});await backend.call('settings.set',{key:'developer_refresh_button',value:true});
+  await backend.call('playback.save',{positions:{[id]:15},dll:'chosen.dll'});
+  library=await backend.call('library.get');
+  assert.deepEqual(library.state.folders,[f.media]);assert.deepEqual(library.state.favorites,[id]);assert.equal(library.state.positions[id],15);
+  assert.equal(library.settings.developer_refresh_button,'1');
+  await backend.call('folders.remove',{folder:f.media});library=await backend.call('library.get');
+  assert.deepEqual(library.items,[]);assert.deepEqual(library.state.favorites,[id]);
 });
