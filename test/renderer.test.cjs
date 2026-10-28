@@ -255,3 +255,39 @@ test('a failed music preference save restores the checkbox and reports the error
   assert.equal(f.document.querySelector('.padding-zero').textContent,'0');
   assert.equal(f.document.querySelector('#settings-notice').textContent,'Unable to save music preference');
 });
+
+async function progressFixture(t){
+  const dom=new JSDOM(fs.readFileSync(path.join(__dirname,'../src/index.html'),'utf8'),{runScripts:'outside-only',pretendToBeVisual:true,url:'https://mumedia.local/'});t.after(()=>dom.window.close());
+  const {window}=dom,listeners={},calls=[],data={items:[],folders:[],favorites:[],positions:{},queue:['a'],index:0,current:'a',engine:true};
+  window.reel={library:async()=>structuredClone(data),subscribe:(name,fn)=>listeners[name]=fn,control:async(...args)=>{calls.push(args);return data;}};
+  loadRenderer(window);await new Promise(resolve=>setImmediate(resolve));
+  let now=0,id=0;const frames=new Map();Object.defineProperty(window.performance,'now',{value:()=>now});
+  window.requestAnimationFrame=fn=>{frames.set(++id,fn);return id;};window.cancelAnimationFrame=id=>frames.delete(id);
+  const tick=overrides=>listeners.playback({position:1,duration:3,current:'a',index:0,queue:['a'],paused:false,idle:false,volume:75,...overrides});
+  function advance(ms){now+=ms;const pending=[...frames.values()];frames.clear();for(const draw of pending)draw(now);}
+  return {window,tick,advance,frames,calls,input:window.document.querySelector('#seek')};
+}
+test('full-width playhead interpolates short-media updates without 0.1-second rounding or running beyond the engine',async t=>{
+  const f=await progressFixture(t);assert.equal(f.input.step,'any');f.tick();assert.equal(Number(f.input.value),1);
+  f.advance(200);f.tick({position:1.2});assert.equal(Number(f.input.value),1);
+  f.advance(50);assert.ok(Math.abs(Number(f.input.value)-1.05)<1e-8);
+  f.advance(50);assert.ok(Math.abs(Number(f.input.value)-1.1)<1e-8);
+  f.advance(100);assert.equal(Number(f.input.value),1.2);f.advance(1000);assert.equal(Number(f.input.value),1.2);assert.equal(f.frames.size,0);
+});
+test('playhead snaps and cancels old animation on pause, rewind, track switch and duration changes',async t=>{
+  const f=await progressFixture(t);f.tick();f.advance(200);f.tick({position:1.2});f.advance(50);
+  f.tick({position:1.17,paused:true});assert.equal(Number(f.input.value),1.17);assert.equal(f.frames.size,0);
+  f.advance(200);f.tick({position:1.17});assert.equal(Number(f.input.value),1.17);
+  f.advance(200);f.tick({position:.3});assert.equal(Number(f.input.value),.3);
+  f.tick({current:'b',position:0,duration:6,queue:['b']});assert.equal(Number(f.input.value),0);assert.equal(Number(f.input.max),6);
+  f.tick({current:'b',position:.1,duration:8,queue:['b']});assert.equal(Number(f.input.value),.1);assert.equal(Number(f.input.max),8);
+});
+test('scrubbing is never overwritten and normal animation resumes even while the range retains focus',async t=>{
+  const f=await progressFixture(t);f.tick();f.input.focus();
+  f.input.dispatchEvent(new f.window.Event('pointerdown'));f.input.value=2;f.input.dispatchEvent(new f.window.Event('input'));
+  f.advance(200);f.tick({position:1.2});f.advance(100);assert.equal(Number(f.input.value),2);assert.equal(f.frames.size,0);
+  f.input.dispatchEvent(new f.window.Event('change'));assert.deepEqual(f.calls,[['seek',2]]);
+  f.tick({position:2});assert.equal(Number(f.input.value),2);
+  f.advance(200);f.tick({position:2.2});f.advance(100);assert.ok(Math.abs(Number(f.input.value)-2.1)<1e-8);
+  assert.equal(f.window.document.activeElement,f.input);
+});

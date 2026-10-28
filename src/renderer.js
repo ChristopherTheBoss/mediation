@@ -7,6 +7,42 @@ let library={items:[],folders:[],favorites:[],queue:[],index:-1,positions:{},mus
 function notify(message){if($('settings-panel').open)$('settings-notice').textContent=message;$('notice').textContent=message;$('notice').hidden=false;clearTimeout(noticeTimer);noticeTimer=setTimeout(()=>$('notice').hidden=true,9000);}
 async function run(fn){try{return await fn();}catch(e){notify(e.message);}}
 function time(value){const seconds=Math.max(0,Math.floor(value||0));return Math.floor(seconds/60)+':'+String(seconds%60).padStart(2,'0');}
+// Interpolate between actual engine samples; never predict beyond the latest
+// timestamp, which would drift during buffering or the pause/resume speed ramps.
+let seekFrame=null,seekSample=null,seekInteracting=false,seekNeedsSnap=false;
+function cancelSeekFrame(){if(seekFrame!==null)cancelAnimationFrame(seekFrame);seekFrame=null;}
+function updateSeekProgress(state,{snap=false}={}){
+  cancelSeekFrame();
+  const input=$('seek'),sampleTime=performance.now(),previous=seekSample;
+  seekSample={...state,received:sampleTime};
+  if(seekInteracting)return;
+  const maximum=Number(state.duration)>0?Number(state.duration):1;
+  const target=Math.max(0,Math.min(maximum,Number(state.position)||0));
+  input.max=maximum;
+  const from=Math.max(0,Math.min(maximum,Number(input.value)||0));
+  const gap=previous?sampleTime-previous.received:0;
+  const discontinuity=!previous||state.current!==previous.current||state.duration!==previous.duration||
+    state.paused||state.idle||previous.paused||previous.idle||state.position<previous.position||
+    Math.abs(state.position-previous.position)>1||gap>1000;
+  if(snap||seekNeedsSnap||discontinuity||document.hidden){input.value=target;seekNeedsSnap=false;return;}
+  const duration=Math.max(50,Math.min(300,gap||200));
+  const draw=()=>{
+    seekFrame=null;
+    if(seekInteracting)return;
+    const amount=Math.min(1,Math.max(0,(performance.now()-sampleTime)/duration));
+    input.value=from+(target-from)*amount;
+    if(amount<1)seekFrame=requestAnimationFrame(draw);
+  };
+  seekFrame=requestAnimationFrame(draw);
+}
+$('seek').addEventListener('pointerdown',()=>{seekInteracting=true;cancelSeekFrame();});
+$('seek').addEventListener('input',()=>{seekInteracting=true;cancelSeekFrame();});
+window.addEventListener('pointerup',()=>{seekInteracting=false;});
+window.addEventListener('pointercancel',()=>{seekInteracting=false;seekNeedsSnap=true;});
+window.addEventListener('blur',()=>{seekInteracting=false;seekNeedsSnap=true;cancelSeekFrame();});
+$('seek').addEventListener('blur',()=>{seekInteracting=false;});
+window.addEventListener('pagehide',cancelSeekFrame,{once:true});
+document.addEventListener('visibilitychange',()=>{if(document.hidden)cancelSeekFrame();else updateSeekProgress(playback,{snap:true});});
 function filtered(){
   const query=$('search').value.toLowerCase().trim();
   return library.items.filter(x=>(view==='all'||(view==='favorites'?library.favorites.includes(x.id):x.kind===view))&&(!query||([x.title,x.folder,x.format,x.path,...Object.values(x.tags||{})].join(' ')).toLowerCase().includes(query))).sort($('sort').value==='recent'?(a,b)=>b.modified-a.modified:(a,b)=>a.title.localeCompare(b.title));
@@ -205,7 +241,7 @@ $('search').oninput=render;$('sort').onchange=render;
 const control=action=>run(async()=>update(await api.control(action)));
 for(const [id,action] of Object.entries({previous:'previous',next:'next','show-video':'show',fullscreen:'fullscreen',subtitles:'subtitles',audio:'audio'}))$(id).onclick=()=>control(action);
 $('play').onclick=()=>{if(playback.idle && library.current){run(async()=>update(await api.play(library.current,library.queue)));}else if(!library.current){const playable=playableItems(),first=playable[0];if(first)run(async()=>update(await api.play(first.id,playable.map(x=>x.id))));else notify(view==='game'?'Use a game tile to launch it in Steam.':'Add a media folder to get started.');}else control('pause');};
-$('seek').onchange=()=>run(()=>api.control('seek',Number($('seek').value)));
+$('seek').onchange=()=>{seekInteracting=false;seekNeedsSnap=true;cancelSeekFrame();return run(()=>api.control('seek',Number($('seek').value)));};
 $('volume').onchange=()=>run(()=>api.control('volume',Number($('volume').value)));
 $('queue-toggle').onclick=()=>{$('queue-panel').hidden=!$('queue-panel').hidden;};$('close-queue').onclick=()=>{$('queue-panel').hidden=true;};
 document.addEventListener('keydown',e=>{if($('settings-panel').open)return;if(['INPUT','SELECT','BUTTON'].includes(document.activeElement.tagName))return;if(e.code==='Space'){e.preventDefault();$('play').click();}if(e.key==='ArrowRight')run(()=>api.control('seek',(playback.position||0)+10));if(e.key==='ArrowLeft')run(()=>api.control('seek',(playback.position||0)-10));if(e.key==='F11'){e.preventDefault();control('fullscreen');}});
@@ -220,7 +256,7 @@ api.subscribe('playback',s=>{
   $('now-art').textContent=item?.kind==='video'?'▷':'♫';
   playPauseIcon.setPlaying(!!s.current&&!s.paused&&!s.idle);
   $('elapsed').textContent=time(s.position);$('duration').textContent=time(s.duration);
-  if(document.activeElement!==$('seek')){$('seek').max=s.duration||1;$('seek').value=s.position;}
+  updateSeekProgress(s);
   if(document.activeElement!==$('volume'))$('volume').value=s.volume;
 });
 run(async()=>update(await api.library()));
