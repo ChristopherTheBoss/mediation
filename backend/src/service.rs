@@ -3,10 +3,11 @@ use crate::{models::Snapshot, scanner, steam, store::Store};
 use anyhow::{Context, Result, bail};
 use serde::Deserialize;
 use serde_json::{Value, json};
-use std::{collections::BTreeMap, path::Path};
+use std::{collections::BTreeMap, path::{Path, PathBuf}};
 
 pub struct Service {
     pub store: Store,
+    artwork_directory: PathBuf,
 }
 
 #[derive(Deserialize)]
@@ -24,6 +25,8 @@ struct Favorite {
 #[derive(Deserialize)]
 struct Playback {
     positions: BTreeMap<String, f64>,
+    #[serde(default, rename = "positionSavedAt")]
+    position_saved_at: BTreeMap<String, u64>,
     dll: String,
 }
 #[derive(Deserialize)]
@@ -33,18 +36,28 @@ struct SteamFile {
 #[derive(Deserialize)]
 struct Setting {
     key: String,
-    value: bool,
+    value: Value,
 }
 
 impl Service {
     pub fn open(directory: &Path) -> Result<Self> {
         Ok(Self {
             store: Store::open(directory)?,
+            artwork_directory: directory.join("artwork"),
         })
     }
 
     pub fn dispatch(&self, method: &str, params: Value) -> Result<Value> {
         match method {
+            "artwork.embedded" => {
+                let input: Favorite = serde_json::from_value(params)?;
+                let media = self.store.media()?.into_iter()
+                    .find(|item| item.id == input.id && item.kind == "music")
+                    .context("Unknown music item")?;
+                Ok(serde_json::to_value(crate::artwork::embedded(
+                    Path::new(&media.path), &self.artwork_directory,
+                )?)?)
+            }
             "library.get" => Ok(serde_json::to_value(self.store.snapshot()?)?),
             "library.scan" => self.scan(),
             "folders.add" => {
@@ -69,19 +82,22 @@ impl Service {
             "playback.save" => {
                 let input: Playback =
                     serde_json::from_value(params).context("Invalid playback state")?;
-                self.store.save_playback(&input.positions, &input.dll)?;
+                self.store.save_playback(&input.positions, &input.position_saved_at, &input.dll)?;
                 Ok(json!({"saved":true}))
             }
             "settings.set" => {
                 let input: Setting = serde_json::from_value(params)?;
-                if !matches!(
-                    input.key.as_str(),
-                    "developer_refresh_button" | "music_pad_track_numbers"
-                ) {
-                    bail!("Unknown library setting");
-                }
-                self.store
-                    .set_setting(&input.key, if input.value { "1" } else { "0" })?;
+                let value = match input.key.as_str() {
+                    "developer_refresh_button" | "music_pad_track_numbers" => {
+                        if input.value.as_bool().context("Setting must be a boolean")? { "1".to_owned() } else { "0".to_owned() }
+                    }
+                    "music_media_break_ms" => {
+                        let delay = input.value.as_u64().filter(|value| *value <= 120_000).context("Side/disc delay must be between 0 and 120000 milliseconds")?;
+                        delay.to_string()
+                    }
+                    _ => bail!("Unknown library setting"),
+                };
+                self.store.set_setting(&input.key, &value)?;
                 Ok(serde_json::to_value(self.store.snapshot()?)?)
             }
             "steam.discover" => Ok(serde_json::to_value(steam::discover())?),

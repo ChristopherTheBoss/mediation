@@ -111,6 +111,9 @@ impl Store {
             folders,
             favorites,
             positions,
+            position_saved_at: serde_json::from_str(
+                &self.setting("position_saved_at")?.unwrap_or_else(|| "{}".into()),
+            )?,
             dll: self.setting("dll")?.unwrap_or_default(),
         })
     }
@@ -248,7 +251,7 @@ impl Store {
         })
     }
 
-    pub fn save_playback(&self, positions: &BTreeMap<String, f64>, dll: &str) -> Result<()> {
+    pub fn save_playback(&self, positions: &BTreeMap<String, f64>, saved_at: &BTreeMap<String, u64>, dll: &str) -> Result<()> {
         self.transaction(|connection| {
             connection.execute("DELETE FROM positions", [])?;
             for (id, seconds) in positions {
@@ -258,6 +261,10 @@ impl Store {
                 connection.execute("INSERT OR IGNORE INTO media(id) VALUES (?1)", [id])?;
                 connection.execute("INSERT INTO positions VALUES (?1,?2)", params![id, seconds])?;
             }
+            let timestamps: BTreeMap<_, _> = saved_at.iter()
+                .filter(|(id, _)| positions.get(*id).is_some_and(|seconds| *seconds > 0.0))
+                .collect();
+            set_setting(connection, "position_saved_at", &serde_json::to_string(&timestamps)?)?;
             set_setting(connection, "dll", dll)
         })
     }
@@ -366,6 +373,7 @@ fn read_legacy(file: &Path) -> Result<State> {
         folders: strings("folders"),
         favorites: strings("favorites"),
         positions,
+        position_saved_at: BTreeMap::new(),
         dll: value["dll"].as_str().unwrap_or("").into(),
     })
 }

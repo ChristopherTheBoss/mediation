@@ -1,14 +1,22 @@
 
-const {app,BrowserWindow,BaseWindow,ipcMain,dialog,Menu,shell,systemPreferences}=require('electron');
-// Use a consistent sRGB output space for the Windows SDR interface.
-// This must run before Chromium starts its renderer and GPU processes.
-if(process.platform==='win32')app.commandLine.appendSwitch('force-color-profile','srgb');
+const {app,BrowserWindow,BaseWindow,ipcMain,dialog,Menu,shell,systemPreferences,protocol,nativeImage}=require('electron');
 const path=require('node:path');
+const {createColorProfilePreference}=require('./color-profile.cjs');
+const {AlbumArtwork}=require('./artwork.cjs');
+const {rememberPosition,playbackStartPosition}=require('./resume-position.cjs');
+const {mediaBoundary,mediaBreakDuration,createMediaBreak,MAX_MEDIA_BREAK_MS}=require('./media-break.cjs');
+protocol.registerSchemesAsPrivileged([{scheme:'mumedia-art',privileges:{standard:true,secure:true}}]);
 const {WINDOWS_APP_ID,prepareShortcutLaunch,windowRelaunchDetails}=require('./windows-shortcut.cjs');
 if(process.platform==='win32')app.setAppUserModelId(WINDOWS_APP_ID);
 if(process.argv.includes('--mumedia-create-shortcut')){require('../scripts/create-shortcut.cjs');return;}
 const shortcutStartup=prepareShortcutLaunch();
 if(!shortcutStartup.ok){dialog.showErrorBox('µmedia could not start',shortcutStartup.message);app.exit(1);return;}
+// Resolve the launcher's data directory before reading early Chromium settings.
+const dataDirectory=process.env.REEL_DATA_DIR||path.join(app.getPath('appData'),'reel-media-library');
+require('node:fs').mkdirSync(dataDirectory,{recursive:true});
+app.setPath('userData',dataDirectory);
+app.setName('µmedia');
+const colorProfile=createColorProfilePreference(dataDirectory,app.commandLine);
 const windowIcon=path.join(__dirname,'assets','mumedia.png');
 const {readDefaultAccentColor,dimAccentColor}=require('./window-accent.cjs');
 const {attachResizeBorder}=require('./resize-border.cjs');
@@ -17,28 +25,29 @@ const appId=value=>typeof value==='string'&&/^[1-9]\d{0,9}$/.test(value)&&Number
 const {Mpv,findMpvLibrary}=require('./mpv.cjs');
 const {createVideoSurface}=require('./video-surface.cjs');
 const {createDeveloperCanvas}=require('./developer-canvas.cjs');
+const {createAnimationDesigner}=require('./designer.cjs');
 const {attachDeveloperTools}=require('./developer-tools.cjs');
 const {createFullscreenTransition}=require('./fullscreen-transition.cjs');
 const fullscreenTransition=createFullscreenTransition();
 const {createVideoScaleTransition}=require('./video-scale-transition.cjs');
 const videoScaleTransition=createVideoScaleTransition();
-// Keep the existing library location when the displayed app name changes.
-const dataDirectory=process.env.REEL_DATA_DIR||path.join(app.getPath('appData'),'reel-media-library');
-require('node:fs').mkdirSync(dataDirectory,{recursive:true});
-app.setPath('userData',dataDirectory);
-app.setName('µmedia');
 // Captured fresh at startup; the adjusted color never replaces the original.
 let defaultAccentColor=null,borderAccentColor=null;
+let artwork;
 let win,video,mpv,state,items=[],queue=[],index=-1,last={},backend,backendSettings={},backendHasIndex=false,saveChain=Promise.resolve(),scanPromise;
+let playRequest=0;
+const mediaBreak=createMediaBreak({advance:next=>playAt(next,{reason:'queue-ended'}),changed:()=>sendPlayback(),failure:message=>send('notice',message)});
 function send(channel,data){if(win && !win.isDestroyed()) win.webContents.send(channel,data);}
-function save(){const value=JSON.parse(JSON.stringify({positions:state.positions,dll:state.dll}));saveChain=saveChain.catch(()=>{}).then(()=>backend.call('playback.save',value));return saveChain;}
-function snapshot(){return {items,folders:state.folders,favorites:state.favorites,positions:state.positions,queue,index,current:queue[index]||null,engine:!!mpv,engineAvailable:process.platform==='win32'&&!!findMpvLibrary(state.dll),developerRefreshEnabled:backendSettings.developer_refresh_button==='1',musicTrackNumberPadding:backendSettings.music_pad_track_numbers!=='0',steamSource:backendSettings.steam_source||''};}
-function remember(){const id=queue[index];if(id && last.duration>0 && !last.idle) state.positions[id]=last.duration-last.position<8?0:last.position;}
+function sendPlayback(){send('playback',{...last,current:queue[index]||null,index,queue,intermission:mediaBreak.pending});}
+function save(){const value=JSON.parse(JSON.stringify({positions:state.positions,positionSavedAt:state.positionSavedAt||{},dll:state.dll}));saveChain=saveChain.catch(()=>{}).then(()=>backend.call('playback.save',value));return saveChain;}
+function snapshot(){return {items,folders:state.folders,favorites:state.favorites,positions:state.positions,queue,index,current:queue[index]||null,engine:!!mpv,engineAvailable:process.platform==='win32'&&!!findMpvLibrary(state.dll),developerRefreshEnabled:backendSettings.developer_refresh_button==='1',forceSrgbEnabled:colorProfile.enabled,forceSrgbActive:colorProfile.active,musicTrackNumberPadding:backendSettings.music_pad_track_numbers!=='0',musicMediaBreakMs:mediaBreakDuration(backendSettings),steamSource:backendSettings.steam_source||''};}
+function remember(){rememberPosition(state,items.find(item=>item.id===queue[index]),last);}
 function acceptLibrary(value){
-  const positions=state?.positions,dll=state?.dll;
+  const positions=state?.positions,positionSavedAt=state?.positionSavedAt,dll=state?.dll;
   state=value.state;
   // Playback can advance while a Rust scan is running; keep the current session's positions.
   if(positions)state.positions={...state.positions,...positions};
+  if(positionSavedAt)state.positionSavedAt={...state.positionSavedAt,...positionSavedAt};
   if(dll!==undefined)state.dll=dll;
   items=value.items.sort((a,b)=>a.title.localeCompare(b.title));
   backendSettings=value.settings;backendHasIndex=value.hasIndex;
@@ -62,6 +71,7 @@ async function refreshGames({choose=false,prompt=false}={}){
 }
 async function refresh(){
   if(scanPromise)return scanPromise;
+  artwork?.clear();
   scanPromise=backend.call('library.scan').then(value=>app.isQuitting?snapshot():publishLibrary(value)).finally(()=>{scanPromise=null;});
   return scanPromise;
 }
@@ -111,15 +121,24 @@ function engine(){
   host.on('enter-full-screen',syncCursor);
   host.on('leave-full-screen',syncCursor);
   syncCursor();
-  mpv.on('state',s=>{last=s;send('playback',{...s,current:queue[index]||null,index,queue});});
+  mpv.on('state',s=>{last=s;sendPlayback();});
   mpv.on('failure',message=>send('notice',message));
-  mpv.on('ended',()=>{const id=queue[index];if(id) state.positions[id]=0;if(index+1<queue.length) playAt(index+1).catch(e=>send('notice',e.message));else {last={...last,idle:true};send('notice','Queue finished');save().catch(e=>send('notice',e.message));}});
+  mpv.on('ended',()=>{
+    const id=queue[index];if(id){state.positions[id]=0;if(state.positionSavedAt)delete state.positionSavedAt[id];}
+    last={...last,idle:true};
+    if(index+1<queue.length){
+      const boundary=mediaBoundary(items.find(item=>item.id===id),items.find(item=>item.id===queue[index+1]));
+      if(mediaBreak.start(boundary,index+1,mediaBreakDuration(backendSettings)))save().catch(e=>send('notice',e.message));
+      else playAt(index+1,{reason:'queue-ended'}).catch(e=>send('notice',e.message));
+    }else {sendPlayback();send('notice','Queue finished');save().catch(e=>send('notice',e.message));}
+  });
 }
-async function playAt(next,{fullscreen=false}={}){
+async function playAt(next,{fullscreen=false,reason='selected',startAt}={}){
+  const request=++playRequest;mediaBreak.cancel();
   const item=items.find(x=>x.id===queue[next]);
   if(!item || item.kind==='game') throw new Error('This file is no longer in the library. Rescan your folders.');
-  remember();await save();engine();
-  const resume=Math.max(0,Number(state.positions[item.id])||0);
+  remember();await save();if(request!==playRequest||app.isQuitting)return snapshot();engine();
+  const resume=playbackStartPosition(state,item,{reason,startAt});
   const startFullscreen=fullscreen&&item.kind==='video';
   const load=()=>{
     video.setTitle('µmedia · '+item.title);
@@ -143,6 +162,8 @@ function handle(name,fn){ipcMain.handle(name,async(event,...args)=>{
 });}
 app.whenReady().then(async()=>{
   try{backend=new LibraryBackend(app.getPath('userData'));backend.on('failure',message=>send('notice',message));acceptLibrary(await backend.initialize());}catch(e){dialog.showErrorBox('µmedia library',e.message);app.quit();return;}
+  artwork=new AlbumArtwork(dataDirectory,{inspect:data=>nativeImage.createFromBuffer(data).getSize(),embedded:id=>backend.call('artwork.embedded',{id})});
+  protocol.handle('mumedia-art',request=>artwork.response(request.url));
   Menu.setApplicationMenu(null);
   win=new BrowserWindow({icon:windowIcon,frame:false,width:1340,height:880,minWidth:960,minHeight:650,title:'µmedia',backgroundColor:'#101311',webPreferences:{preload:path.join(__dirname,'preload.cjs'),contextIsolation:true,nodeIntegration:false,sandbox:true}});
   if(process.platform==='win32'){
@@ -157,16 +178,29 @@ app.whenReady().then(async()=>{
   win.webContents.setWindowOpenHandler(()=>({action:'deny'}));
   win.webContents.on('will-navigate',e=>e.preventDefault());
   const developerTools=attachDeveloperTools(win.webContents,()=>backendSettings.developer_refresh_button==='1');
-  const developerCanvas=createDeveloperCanvas(win);
+  const onTogglePlayback=()=>send('playback-shortcut',null);
+  const developerCanvas=createDeveloperCanvas(win,{onTogglePlayback});
+  const animationDesigner=createAnimationDesigner(win,{icon:windowIcon,onTogglePlayback});
   handle('developer:open',()=>developerCanvas.open());
   handle('developer:tools',()=>developerTools.open());
+  handle('developer:designer',()=>animationDesigner.open());
   handle('developer:refresh-toggle',async enabled=>{
     if(typeof enabled!=='boolean')throw new Error('Invalid refresh setting');
     return publishLibrary(await backend.call('settings.set',{key:'developer_refresh_button',value:enabled}));
   });
+  handle('developer:srgb-toggle',enabled=>{
+    colorProfile.setEnabled(enabled);
+    const value=snapshot();send('library',value);return value;
+  });
   handle('music:padding-toggle',async enabled=>{
     if(typeof enabled!=='boolean')throw new Error('Invalid track-number padding setting');
     return publishLibrary(await backend.call('settings.set',{key:'music_pad_track_numbers',value:enabled}));
+  });
+  handle('music:media-break',async milliseconds=>{
+    if(!Number.isInteger(milliseconds)||milliseconds<0||milliseconds>MAX_MEDIA_BREAK_MS)throw new Error('Side/disc pause must be between 0 and 120 seconds.');
+    const result=publishLibrary(await backend.call('settings.set',{key:'music_media_break_ms',value:milliseconds}));
+    if(milliseconds===0&&mediaBreak.pending)await mediaBreak.finish();
+    return {...result,...snapshot()};
   });
   handle('developer:refresh',()=>{
     if(backendSettings.developer_refresh_button!=='1')throw new Error('Enable Developer mode in Settings first.');
@@ -185,9 +219,11 @@ app.whenReady().then(async()=>{
   win.on('maximize',sendWindowState);win.on('unmaximize',sendWindowState);
   win.webContents.on('did-finish-load',sendWindowState);
   handle('library:get',()=>snapshot());
+  handle('artwork:get',id=>artwork.resolve(items.find(item=>item.id===id),items));
   handle('library:add',async()=>{
     const r=await dialog.showOpenDialog(win,{title:'Add media folders',properties:['openDirectory','multiSelections']});
     if(r.canceled) return snapshot();
+    artwork.clear();
     return publishLibrary(await backend.call('folders.add',{folders:r.filePaths}));
   });
   handle('library:scan',async()=>{await refresh();return refreshGames();});
@@ -200,11 +236,11 @@ app.whenReady().then(async()=>{
     await shell.openExternal('steam://rungameid/'+appId(game.appid));
     return snapshot();
   });
-  handle('library:remove',async folder=>publishLibrary(await backend.call('folders.remove',{folder})));
+  handle('library:remove',async folder=>{artwork.clear();return publishLibrary(await backend.call('folders.remove',{folder}));});
   handle('library:favorite',async id=>publishLibrary(await backend.call('favorites.toggle',{id})));
   handle('engine:choose',async()=>{
     const r=await dialog.showOpenDialog(win,{title:'Choose Windows x64 libmpv DLL',filters:[{name:'libmpv library',extensions:['dll']}],properties:['openFile']});
-    if(!r.canceled){fullscreenTransition.cancel();videoScaleTransition.cancel();await videoScaleTransition.wait();remember();if(mpv){mpv.close();mpv=null;}if(video){video.destroy();video=null;}state.dll=r.filePaths[0];await save();engine();}
+    if(!r.canceled){++playRequest;mediaBreak.cancel();fullscreenTransition.cancel();videoScaleTransition.cancel();await videoScaleTransition.wait();remember();if(mpv){mpv.close();mpv=null;}if(video){video.destroy();video=null;}state.dll=r.filePaths[0];await save();engine();}
     return snapshot();
   });
   handle('player:play',async(id,ids)=>{
@@ -212,12 +248,15 @@ app.whenReady().then(async()=>{
     const allowed=new Set(items.filter(x=>x.kind!=='game').map(x=>x.id));
     const next=ids.filter(x=>allowed.has(x));
     if(!next.includes(id)) throw new Error('Unknown media');
+    ++playRequest;mediaBreak.cancel();
     if(fullscreenTransition.isRunning()){fullscreenTransition.cancel();await fullscreenTransition.wait();}
     if(videoScaleTransition.isRunning()){videoScaleTransition.cancel();await videoScaleTransition.wait();}
     engine();remember();await save();queue=next;index=-1;return playAt(queue.indexOf(id),{fullscreen:true});
   });
   handle('player:control',async(action,value)=>{
     if(!mpv) throw new Error('Play a file first, or choose libmpv to enable playback.');
+    if(action==='pause'&&mediaBreak.pending){await mediaBreak.finish();return snapshot();}
+    if(['next','previous','stop','seek'].includes(action)){++playRequest;mediaBreak.cancel();}
     if(action==='pause') mpv.command('cycle','pause');
     else if(action==='seek' && Number.isFinite(value)) mpv.command('seek',Math.max(0,Math.min(last.duration||0,value)),'absolute');
     else if(action==='volume' && Number.isFinite(value)) mpv.command('set','volume',Math.max(0,Math.min(100,value)));
@@ -244,6 +283,7 @@ let exiting=false;
 app.on('before-quit',event=>{
   if(exiting) return;
   event.preventDefault();exiting=true;app.isQuitting=true;
+  ++playRequest;mediaBreak.cancel();
   fullscreenTransition.cancel();videoScaleTransition.cancel();
   if(state) remember();
   if(mpv){mpv.close();mpv=null;}

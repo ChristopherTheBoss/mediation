@@ -9,7 +9,7 @@ const PLAY_PAUSE_MOTION={
 };
 const PLAY_PAUSE_OVERLAP_MS=25;
 const PLAY_PAUSE_EYE_SCALE=.88;
-const PLAY_PAUSE_HOLD={duration:180,ease:'outCubic',radius:1.8,lift:1.5,spread:1};
+const PLAY_PAUSE_HOLD={duration:255,ease:'outCubic',radius:1.8,lift:1.5,spread:1};
 
 function createPlayPauseIcon(button){
   const paths=[...button.querySelectorAll('.play-icon path')];

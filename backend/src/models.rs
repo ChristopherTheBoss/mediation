@@ -8,6 +8,8 @@ pub struct State {
     pub folders: Vec<String>,
     pub favorites: Vec<String>,
     pub positions: BTreeMap<String, f64>,
+    #[serde(default, rename = "positionSavedAt")]
+    pub position_saved_at: BTreeMap<String, u64>,
     pub dll: String,
 }
 
@@ -35,6 +37,8 @@ pub struct MediaTags {
     pub disc_number: Option<u32>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub disc_total: Option<u32>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub vinyl_side: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]

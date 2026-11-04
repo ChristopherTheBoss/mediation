@@ -69,12 +69,12 @@ Successful responses have id, ok:true, and value. Failed operations have id, ok:
 | folders.remove | folder: string | Remove a root and scan |
 | favorites.toggle | id: string | Updated snapshot |
 | playback.save | positions: map, dll: string | saved:true |
-| settings.set | key, value: boolean | Updated snapshot |
+| settings.set | key, value: boolean or bounded integer, depending on key | Updated snapshot |
 | steam.discover | none | Source path or null |
 | steam.import | file: string | Updated snapshot with warnings |
 | shutdown | none | closed:true, then exit |
 
-Snapshots have protocolVersion:1, state, items, settings, and hasIndex. The writable settings.set keys are developer_refresh_button and music_pad_track_numbers. Track-number padding defaults to enabled when its setting is absent. Steam source and migration/index markers are managed by the backend itself.
+Snapshots have protocolVersion:1, state, items, settings, and hasIndex. The writable boolean settings.set keys are developer_refresh_button and music_pad_track_numbers. music_media_break_ms accepts integer milliseconds from 0 through 120000; Electron defaults to 3000 when absent. Track-number padding defaults to enabled when its setting is absent. Steam source and migration/index markers are managed by the backend itself.
 
 Requests are limited to 16 MiB. The adapter bounds buffered responses and times out a stalled operation after 120 seconds. A crash, malformed response, or timeout rejects pending requests and shows an app notice. It does not silently fall back to a different database implementation. Restart the app after fixing the cause.
 
@@ -111,3 +111,7 @@ Live Electron checks additionally verified initial migration, cached startup on 
 ## Next additions
 
 metadata.rs now reads common tags through Lofty, skips embedded cover-art loading, and falls back to filenames for unsupported or damaged metadata. The media record includes tags and optional duration; SQLite stores these alongside the stable media ID. Music groups albums in the renderer using album/album artist and orders their tracks by disc/track number. Editing tags, relationships between works/versions, artwork, and folder watching remain future additions.
+
+### Album artwork
+
+Normal metadata scans still skip cover bytes. The artwork.embedded command accepts a known music item ID and uses artwork.rs to extract original embedded picture bytes on demand into the data-directory artwork cache. It never writes to the media file. The Electron artwork adapter prefers the largest suitable folder cover, using native image decoding to compare pixel dimensions, and calls this command only as a fallback. Cached original bytes and per-album source stamps survive restarts; a rescan invalidates the selection cache. The renderer receives an opaque mumedia-art URL rather than a filesystem path.

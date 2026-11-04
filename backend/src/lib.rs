@@ -1,4 +1,5 @@
 //! µmedia's library backend. No Electron or libmpv code lives here.
+pub mod artwork;
 pub mod keyvalues;
 pub mod metadata;
 pub mod models;

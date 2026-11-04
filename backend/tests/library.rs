@@ -130,7 +130,7 @@ fn rescans_preserve_favorites_resume_offline_paths_and_returning_files() {
         .unwrap();
     store.favorite(&media.id).unwrap();
     store
-        .save_playback(&BTreeMap::from([(media.id.clone(), 12.0)]), "")
+        .save_playback(&BTreeMap::from([(media.id.clone(), 12.0)]), &BTreeMap::new(), "")
         .unwrap();
     store
         .update_index(
@@ -241,6 +241,41 @@ fn playback_save_cannot_overwrite_folders_favorites_or_settings() {
             .dispatch("settings.set", json!({"key":"arbitrary","value":true}))
             .is_err()
     );
+}
+
+#[test]
+fn media_break_setting_is_bounded_and_persistent() {
+    let root = temporary();
+    let service = Service::open(root.path()).unwrap();
+    for value in [3000, 0, 120000] {
+        let result = service.dispatch("settings.set", json!({"key":"music_media_break_ms","value":value})).unwrap();
+        assert_eq!(result["settings"]["music_media_break_ms"], value.to_string());
+    }
+    for value in [json!(-1), json!(120001), json!(3.5), json!(true), json!("3000")] {
+        assert!(service.dispatch("settings.set", json!({"key":"music_media_break_ms","value":value})).is_err());
+    }
+    drop(service);
+    assert_eq!(Service::open(root.path()).unwrap().store.snapshot().unwrap().settings["music_media_break_ms"], "120000");
+}
+
+#[test]
+fn vinyl_track_positions_and_side_folders_are_read_without_rewriting_sources() {
+    use lofty::{config::WriteOptions, file::TaggedFileExt, probe::Probe, tag::{ItemKey, TagExt}};
+    let root = temporary();
+    let folder = root.path().join("Album/Side B");fs::create_dir_all(&folder).unwrap();
+    let file = folder.join("track.flac");
+    fs::copy(Path::new(env!("CARGO_MANIFEST_DIR")).join("../test/fixtures/tagged-track.flac"), &file).unwrap();
+    let bytes = fs::read(&file).unwrap();
+    let (tags, _) = mumedia_library::metadata::read(&file, true);
+    assert_eq!(tags.vinyl_side.as_deref(), Some("B"));assert_eq!(fs::read(&file).unwrap(), bytes);
+    let mut tagged = Probe::open(&file).unwrap().read().unwrap();
+    let tag = tagged.primary_tag_mut().unwrap();
+    tag.insert_text(ItemKey::TrackNumber, "A3".into());
+    tag.save_to_path(&file, WriteOptions::default()).unwrap();
+    let bytes = fs::read(&file).unwrap();
+    let (tags, _) = mumedia_library::metadata::read(&file, true);
+    assert_eq!(tags.vinyl_side.as_deref(), Some("A"));assert_eq!(tags.track_number, Some(3));
+    assert_eq!(fs::read(&file).unwrap(), bytes);
 }
 
 #[test]

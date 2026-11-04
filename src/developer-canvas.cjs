@@ -1,7 +1,8 @@
 
 const {app,BrowserWindow,ipcMain,screen}=require('electron');
 const path=require('node:path');
-function createDeveloperCanvas(owner){
+const {attachPlaybackShortcut}=require('./playback-shortcuts.cjs');
+function createDeveloperCanvas(owner,{onTogglePlayback}={}){
   let window=null,loading=null;
   function close(){if(window&&!window.isDestroyed())window.close();}
   ipcMain.handle('developer:close',event=>{
@@ -29,6 +30,7 @@ function createDeveloperCanvas(owner){
       target.setMenu(null);
       target.webContents.setWindowOpenHandler(()=>({action:'deny'}));
       target.webContents.on('will-navigate',event=>event.preventDefault());
+      attachPlaybackShortcut(target.webContents,onTogglePlayback);
       target.webContents.on('before-input-event',(event,input)=>{
         if(input.type==='keyDown'&&input.key==='Escape'){event.preventDefault();target.close();}
       });

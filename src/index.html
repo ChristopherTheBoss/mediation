@@ -5,17 +5,20 @@
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width,initial-scale=1">
   <meta http-equiv="Content-Security-Policy"
-    content="default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' data:; object-src 'none'; base-uri 'none'">
-  <title>µmedia — Your media, together</title>
+    content="default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' data: mumedia-art:; object-src 'none'; base-uri 'none'">
+  <title>mediation</title>
+  <link rel="preload" href="assets/fonts/InterVariable.woff2" as="font" type="font/woff2" crossorigin>
+  <link rel="stylesheet" href="fonts.css">
   <link rel="stylesheet" href="style.css">
 </head>
 
 <body>
   <div class="window-drag" aria-hidden="true"></div>
   <div class="app-controls" aria-label="App controls">
-    <button id="settings-open" aria-haspopup="dialog" aria-controls="settings-panel"><span class="app-icon">⚙</span></button>
+    <button id="settings-open" aria-label="Settings" aria-haspopup="dialog" aria-controls="settings-panel"><svg class="app-icon settings-icon" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" width="24" height="24" fill="none" stroke="#fffb" stroke-width="1" aria-hidden="true" focusable="false"><path d="M19.14,12.94c0.04-0.3,0.06-0.61,0.06-0.94c0-0.32-0.02-0.64-0.07-0.94l2.03-1.58c0.18-0.14,0.23-0.41,0.12-0.61 l-1.92-3.32c-0.12-0.22-0.37-0.29-0.59-0.22l-2.39,0.96c-0.5-0.38-1.03-0.7-1.62-0.94L14.4,2.81c-0.04-0.24-0.24-0.41-0.48-0.41 h-3.84c-0.24,0-0.43,0.17-0.47,0.41L9.25,5.35C8.66,5.59,8.12,5.92,7.63,6.29L5.24,5.33c-0.22-0.08-0.47,0-0.59,0.22L2.74,8.87 C2.62,9.08,2.66,9.34,2.86,9.48l2.03,1.58C4.84,11.36,4.8,11.69,4.8,12s0.02,0.64,0.07,0.94l-2.03,1.58 c-0.18,0.14-0.23,0.41-0.12,0.61l1.92,3.32c0.12,0.22,0.37,0.29,0.59,0.22l2.39-0.96c0.5,0.38,1.03,0.7,1.62,0.94l0.36,2.54 c0.05,0.24,0.24,0.41,0.48,0.41h3.84c0.24,0,0.44-0.17,0.47-0.41l0.36-2.54c0.59-0.24,1.13-0.56,1.62-0.94l2.39,0.96 c0.22,0.08,0.47,0,0.59-0.22l1.92-3.32c0.12-0.22,0.07-0.47-0.12-0.61L19.14,12.94z M12,15.6c-1.98,0-3.6-1.62-3.6-3.6 s1.62-3.6,3.6-3.6s3.6,1.62,3.6,3.6S13.98,15.6,12,15.6z"/></svg></button>
     <button id="developer-refresh" class="quiet"
           title="Reload HTML, CSS, and interface scripts from disk" aria-label="Refresh app interface" hidden><span class="app-icon">↻</span></button>
+    <button id="developer-magic" aria-label="Unload signature" aria-pressed="true"><span class="app-icon" aria-hidden="true">🪄</span></button>
 
   </div>
   <div class="window-controls" aria-label="Window controls">
@@ -34,10 +37,10 @@
       </svg></button>
   </div>
   <nav id="searchbar">
-    <input id="search" type="search" placeholder="media" aria-label="Search library">
+    <input id="search" type="search" aria-label="Search library">
   </nav>
   <aside class="sidebar">
-    <div class="brand"><span class="brandmark" aria-hidden="true">µ</span>media</div>
+    <div class="brand signature-frame"><button type="button" class="signature-toggle signature-mask" data-signature-brand aria-label="Rainbow signature" aria-pressed="false"><div class="signature-ink" aria-hidden="true"><div class="signature-spectrum"></div></div></button></div>
     <div class="eyebrow">µrSPACE</div>
     <nav><button class="nav active" data-view="all"><svg class="nav-icon" aria-hidden="true" focusable="false"
           fill="currentColor" xmlns="http://www.w3.org/2000/svg" height="24" viewBox="0 -960 960 960" width="24">
@@ -73,7 +76,7 @@
         <div class="tabs"><button class="tab active" data-view="all">Everything</button><button class="tab"
             data-view="music">Music</button><button class="tab" data-view="video">Videos</button><button class="tab"
             data-view="game">Games</button></div>
-        <div class="filters"><button>🔎</button><select id="sort" aria-label="Sort library">
+        <div class="filters"><button id="albums-back" class="quiet" hidden>← All albums</button><select id="sort" aria-label="Sort library">
             <option value="title">Name A–Z</option>
             <option value="recent">Recently changed</option>
           </select></div>
@@ -92,6 +95,12 @@
     </section>
     <div class="footnote">YOUR FILES. YOUR COLLECTION. YOUR OWN LITTLE WORLD.</div>
   </main>
+  <aside id="album-anchor" class="album-anchor" aria-label="Current album" hidden>
+    <button id="album-anchor-open" class="album-anchor-cover" aria-label="Open current album">
+      <span id="album-anchor-art" class="album-anchor-art" aria-hidden="true">♫</span>
+    </button>
+    <div class="album-anchor-caption"><span class="album-anchor-label">Now playing</span><strong id="album-anchor-title"></strong><span id="album-anchor-artist"></span></div>
+  </aside>
   <aside id="queue-panel" hidden>
     <div class="section-label">
       <h2>Up next</h2><button id="close-queue" aria-label="Close queue">×</button>
@@ -122,10 +131,11 @@
     </section>
     <section id="settings-music" class="settings-section" aria-labelledby="music-settings-title" hidden>
       <h3 id="music-settings-title">Music</h3>
-      <p>Customize how your albums and tracks are displayed.</p><label class="settings-toggle"
+      <p>Customize your album display and playback.</p><label class="settings-toggle"
         for="music-track-number-padding"><input type="checkbox" id="music-track-number-padding" checked><span>Pad track
           numbers with zeros<small>Use dimmed leading zeros to align track numbers within each
             album.</small></span></label>
+      <label class="settings-toggle settings-number" for="music-media-break"><span>Pause between sides or discs<small>Seconds before automatically starting a new vinyl side or CD in the same album. Set to 0 to disable. Play skips the wait.</small></span><input type="number" id="music-media-break" min="0" max="120" step="0.1" value="3" aria-label="Pause between sides or discs in seconds"></label>
     </section>
     <section id="settings-theme" class="settings-section" aria-labelledby="theme-settings-title" hidden>
       <h3 id="theme-settings-title">Theme</h3>
@@ -144,10 +154,18 @@
           class="primary">Choose libmpv</button></div>
       <div class="developer-actions"><button id="developer-canvas-open" class="settings-secondary"
           title="Open a transparent fullscreen canvas">Developer canvas</button><button id="developer-tools-open"
-          class="settings-secondary">Open developer tools</button></div><label class="settings-toggle"
+          class="settings-secondary">Open developer tools</button><button id="developer-designer-open"
+          class="settings-secondary">Animation Designer</button></div><label class="settings-toggle"
         for="developer-refresh-enabled"><input type="checkbox" id="developer-refresh-enabled"><span>Developer
           mode<small>Show Refresh app and enable F12 to open or focus developer tools. Interface refreshes keep playback
             running.</small></span></label>
+      <label class="settings-toggle" for="developer-interface-font"><span>Interface font<small>SF Pro uses your locally installed font. Inter is bundled with the app.</small></span>
+        <select id="developer-interface-font"><option value="inter">Inter</option><option value="sf-pro">SF Pro</option></select>
+      </label>
+      <label class="settings-toggle" for="developer-force-srgb"><input type="checkbox" id="developer-force-srgb" checked><span>Force sRGB<small>Disable to use automatic display color management. Changes apply after restarting the app.</small><small id="developer-force-srgb-status" aria-live="polite">Current output: forced sRGB.</small></span></label>
+      <label class="settings-toggle" for="developer-magic-action"><span>Magic wand action<small>Choose what the 🪄 button does.</small></span>
+        <select id="developer-magic-action"><option value="signature-loading">Toggle signature loading</option><option value="none">No action</option></select>
+      </label>
     </section>
     <p id="settings-notice" role="status"></p>
   </dialog>
@@ -195,7 +213,12 @@
   <div id="notice" role="status" hidden></div>
   <script src="../node_modules/animejs/dist/bundles/anime.umd.min.js"></script>
   <script src="play-pause.js"></script>
+  <script src="grid-reflow.js"></script>
+  <script src="search-transition.js"></script>
+  <script src="playback-shortcuts.js"></script>
+  <!-- Centered artwork experiment paused: <script src="album-anchor.js"></script> -->
   <script src="renderer.js"></script>
+  <script src="signatures.js"></script>
 </body>
 
 </html>

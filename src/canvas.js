@@ -1,4 +1,6 @@
 requestAnimationFrame(()=>animateVignette(document.body));
+const releasePlaybackSpace=bindPlaybackSpace(document,()=>window.reelCanvas.togglePlayback().catch(error=>console.error('Playback shortcut:',error)));
+window.addEventListener('pagehide',releasePlaybackSpace,{once:true});
 
 const canvas=document.getElementById('developer-canvas');
 if(canvas){

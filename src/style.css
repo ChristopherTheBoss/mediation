@@ -1,19 +1,51 @@
 :root {
     color-scheme: dark;
-    --bg: #121918; /*#101311;*/
-    --sidebar: #101213; /*#171c18*/
-    --panel: #101213; /*#161a17;*/
+    --bg: hsl(173, 16%, 8%);
+    --sidebar: hsl(314, 9%, 7%);
+    --player: hsl(234, 10%, 8%);
+
+    --bg: oklch(20% 0.01069 186);
+    --sidebar: oklch(18% 0.00777 326);
+    --player: oklch(18% 0.00777 284);
+
+    /*#171c18*/
+    --panel: #101213;
+    /*#161a17;*/
     --line: #2a302a;
     --line-bg-avg: #1e2521;
     --muted: #8e988f;
     --text: #ecefe6;
-    --accent: #d6ef9b;
-    --play-pause-inspection-scale: 1; /* Use 6 to enlarge the icon for inspection. */
-    font-family: "Segoe UI", sans-serif
+    --accent: hsl(78, 50%, 73%);
+    --accent-hover: hsl(78, 74%, 77%);
+    --play-pause-inspection-scale: 1;
+    /* Use 6 to enlarge the icon for inspection. */
+    font-family: "Inter", "Segoe UI", sans-serif;
+    font-optical-sizing: auto
 }
 
 * {
     box-sizing: border-box
+}
+
+:root[data-interface-font="sf-pro"] {
+    font-family: "SF Pro", "Segoe UI", sans-serif;
+}
+
+#developer-interface-font {
+    margin-left: auto;
+    flex-shrink: 0;
+}
+
+#developer-magic-action {
+    margin-left: auto;
+    flex-shrink: 0;
+    max-width: 210px;
+}
+
+#developer-magic .app-icon {
+    width: 20px;
+    height: 20px;
+    font-size: 18px;
 }
 
 body {
@@ -28,6 +60,44 @@ body {
     font-size: 14px
 }
 
+@property --search-focus {
+  syntax: '<number>';
+  initial-value: 0;
+  inherits: false;
+}
+
+@property --hue {
+  syntax: '<angle>';
+  initial-value: 0deg;
+  inherits: false;
+}
+
+@property --alpha {
+  syntax: '<number>';
+  initial-value: 0.2;
+  inherits: false;
+}
+
+@property --alpha2 {
+  syntax: '<number>';
+  initial-value: 0.2;
+  inherits: false;
+}
+
+/* Define the keyframes for a 360-degree turn */
+@keyframes rotate {
+  to {
+    --hue: 360deg;
+  }
+}
+
+@keyframes breathe {
+    to {
+        --alpha: 0.6;
+        --alpha2: 0.8;
+    }
+}
+
 nav#searchbar {
     pointer-events: none;
     z-index: 20;
@@ -39,7 +109,8 @@ nav#searchbar {
     top: 0;
     width: 100%;
     height: 42px;
-    background: linear-gradient(to bottom, #111616, transparent); /*average of --bg and --sidebar*/
+    background: linear-gradient(to bottom, #111616, transparent);
+    /*average of --bg and --sidebar*/
 
     input {
         pointer-events: auto;
@@ -47,19 +118,33 @@ nav#searchbar {
         -webkit-app-region: no-drag;
         corner-shape: squircle;
         background: #0004;
-        border: 1px solid #882222;
+        border: 1px solid oklch(0.36 0.16 var(--hue) / var(--alpha));
+        animation: rotate 60s random(-60s, 0s) linear infinite, breathe 2s -1s ease-in-out infinite alternate;
         font-size: 17px;
         padding: 2px;
         border-radius: 16px;
         box-shadow: inset 0 0 4px #0004;
         text-align: center;
-        transition: 500ms ease-in-out;
+        color: var(--text);
+
+        /* One tween blends both states; keep the idle background solid. */
+        &:is(:focus, [data-search-tweening]) {
+            color: color-mix(in oklab, var(--text), black calc(var(--search-focus) * 100%));
+            background: linear-gradient(
+                to right,
+                color-mix(in oklab, #0004, oklch(0.84 0.08 calc(var(--hue) - 30deg)) calc(var(--search-focus) * 100%)),
+                color-mix(in oklab, #0004, oklch(0.84 0.08 calc(var(--hue) + 30deg)) calc(var(--search-focus) * 100%))
+            );
+            border-color: oklch(calc(0.36 + 0.06 * var(--search-focus)) calc(0.16 + 0.04 * var(--search-focus)) var(--hue) / var(--alpha));
+        }
 
         &:focus {
+            --search-focus: 1;
             outline: none;
-            border: 1px solid #ff1111;
+            text-shadow: 0 0 4px #fff6;
         }
     }
+
 }
 
 button,
@@ -72,17 +157,18 @@ button {
     cursor: pointer;
     color: inherit;
     border: 0;
-    background: transparent
+    background: transparent;
+    outline: none;
 }
 
-button:focus-visible,
+:root:not([data-focus-navigation="pointer"]) button:focus-visible,
 input:focus-visible,
 select:focus-visible {
     outline: 2px solid var(--accent);
     outline-offset: 3px
 }
 
-button:not(.nav):hover {
+button:not(.nav, .album-open, .signature-mask):hover {
     filter: brightness(1.18)
 }
 
@@ -105,10 +191,16 @@ button.primary {
     width: 226px;
     background: var(--sidebar);
     border-right: 1px solid var(--line);
-    padding: 34px 20px;
+    padding: 42px 20px 2px 20px;
     display: flex;
     flex-direction: column;
-    
+    justify-content: space-evenly;
+    align-items: center;
+
+    nav {
+        align-self: normal;
+    }
+
     .nav-icon {
         font-size: 18px;
         display: flex;
@@ -142,7 +234,84 @@ button.primary {
     display: flex;
     align-items: center;
     gap: 6px;
-    margin: 0 10px 54px
+}
+
+.brand.signature-frame {
+    height: 56px;
+    min-width: 0;
+    width: calc(100% - 20px);
+}
+
+.signature-toggle {
+    position: relative;
+    width: 100%;
+    height: 100%;
+    padding: 0;
+    pointer-events: auto;
+    app-region: no-drag;
+    -webkit-app-region: no-drag;
+}
+
+.signature-frame {
+    filter: blur(0px);
+}
+
+.brand-signature {
+    display: block;
+    width: 100%;
+    height: 100%;
+    pointer-events: none;
+    opacity: 0;
+}
+
+.signature-mask {
+    mask-mode: alpha;
+    mask-size: contain;
+    mask-position: center;
+    mask-repeat: no-repeat;
+    background: transparent;
+}
+
+.signature-ink {
+    display: flex;
+    justify-content: center;
+    width: 100%;
+    height: 100%;
+    pointer-events: none;
+    background-color: currentColor;
+
+
+    * {
+        height: 100%;
+        width: 100%;
+    }
+}
+
+.signature-spectrum {
+    opacity: 0;
+    background-image: linear-gradient(to right in oklch longer hue, oklch(0.8 0.14 0), oklch(0.8 0.14 333));
+    background-size: 100% 100%;
+    background-position: center bottom;
+    background-repeat: no-repeat;
+}
+
+.signature-mask:not([data-signature-ready]) {
+    visibility: hidden;
+
+    .signature-ink {
+
+        height: 2px;
+    }
+
+}
+
+:root:not([data-focus-navigation="pointer"]) .signature-frame:has(> button:focus-visible) {
+    outline: 2px solid var(--accent);
+    outline-offset: 3px;
+}
+
+:root[data-signature-color="rainbow"] .signature-spectrum {
+    opacity: 1;
 }
 
 .brandmark {
@@ -172,8 +341,10 @@ button.primary {
     color: var(--muted)
 }
 
+/*remove from html*/
 .sidebar>.eyebrow {
-    margin: 0 14px 15px
+    margin: 0 14px 15px;
+    display: none;
 }
 
 .nav {
@@ -214,7 +385,8 @@ button.primary {
 
 .nav.active {
     position: relative;
-    background: var(--bg); /*linear-gradient(to bottom, var(--line-bg-avg), var(--bg) 15%, var(--bg) 85%, var(--line-bg-avg)); /*#d6ef9b11;*/
+    background: var(--bg);
+    /*linear-gradient(to bottom, var(--line-bg-avg), var(--bg) 15%, var(--bg) 85%, var(--line-bg-avg)); /*#d6ef9b11;*/
     border-left: 1px solid var(--line);
     color: var(--accent);
     border-radius: 7px 0 0 7px;
@@ -227,6 +399,7 @@ button.primary {
         }
     }
 }
+
 .nav.active::after {
     content: "";
     position: absolute;
@@ -272,8 +445,6 @@ button.primary {
 }
 
 .sidebar-bottom {
-    margin-top: auto;
-    padding-top: 26px;
     font-size: 11px;
     color: var(--muted)
 }
@@ -304,6 +475,10 @@ main {
     max-width: 1900px;
 
     text-shadow: 0 0 3px #0008;
+
+    header, .intro, .toolbar, .footnote {
+        display: none;
+    }
 }
 
 header {
@@ -586,15 +761,6 @@ h2 {
     overflow-wrap: anywhere;
 }
 
-.album-play {
-    flex-shrink: 0;
-    padding: 9px 14px;
-    border: 1px solid var(--line);
-    border-radius: 7px;
-    color: var(--accent);
-    background: #ffffff04;
-}
-
 .album-tracks {
     padding: 6px 12px 12px;
 }
@@ -685,11 +851,28 @@ h2 {
 }
 
 @media (max-width: 1100px) {
-    .album-heading { gap: 12px; padding: 16px; }
-    .album-art { flex-basis: 48px; height: 48px; }
-    .album-title { font-size: 17px; }
-    .track-play { grid-template-columns: max(24px, var(--track-number-width, 2ch)) minmax(0, 1fr) 40px; gap: 8px; }
-    .track-format { display: none; }
+    .album-heading {
+        gap: 12px;
+        padding: 16px;
+    }
+
+    .album-art {
+        flex-basis: 48px;
+        height: 48px;
+    }
+
+    .album-title {
+        font-size: 17px;
+    }
+
+    .track-play {
+        grid-template-columns: max(24px, var(--track-number-width, 2ch)) minmax(0, 1fr) 40px;
+        gap: 8px;
+    }
+
+    .track-format {
+        display: none;
+    }
 }
 
 .card {
@@ -786,7 +969,7 @@ h2 {
     left: 0;
     right: 0;
     height: 110px;
-    background: #1b211c;
+    background: var(--player);
     border-top: 1px solid #353e30;
     display: grid;
     grid-template-columns: 1fr 1.25fr 1fr;
@@ -854,19 +1037,25 @@ h2 {
 .transport-buttons .play {
     position: relative;
     /* Enlarge upward for inspection, keeping the timeline and footer in place. */
-    transform: scale(var(--play-pause-inspection-scale));
-    transform-origin: center bottom;
+    transform-origin: center center;
     background: var(--accent);
-    color: #27311f;
+    box-shadow: inset 0 0 10px #2007;
+    transition: 250ms;
+    color: oklch(22% 0.02 17.582);
     border-radius: 50%;
-    width: 36px;
-    height: 36px;
+    width: 42px;
+    height: 42px;
     padding: 0;
     display: grid;
     place-items: center;
     flex-shrink: 0;
     font-size: 12px;
-    transition: background-color 180ms ease-out
+    transition: background-color 255ms ease-out;
+
+    &:hover {
+        filter: none;
+        background: var(--accent-hover);
+    }
 }
 
 :root:has(#play[data-pause-held="true"]),
@@ -875,7 +1064,7 @@ h2 {
 }
 
 .transport-buttons .play[data-pause-held="true"] {
-    background-color: #ffcc4d
+    background-color: #ffdd60;
 }
 
 @media (prefers-reduced-motion: reduce) {
@@ -940,6 +1129,7 @@ input[type=range] {
     &::-webkit-slider-thumb {
         transform: scale(0.75);
     }
+
     &:hover::-webkit-slider-thumb {
         transform: scale(1.1);
     }
@@ -1076,7 +1266,8 @@ input[type=range]#seek::-webkit-slider-thumb {
     app-region: drag;
     -webkit-app-region: drag;
     user-select: none;
-    cursor: grab; /* doesn't work */
+    cursor: grab;
+    /* doesn't work */
 }
 
 .app-controls {
@@ -1142,15 +1333,37 @@ input[type=range]#seek::-webkit-slider-thumb {
     position: relative;
     z-index: 1;
     display: flex;
-    justify-content: center; align-items: center;
+    justify-content: center;
+    align-items: center;
     width: 16px;
     height: 16px;
     color: var(--text);
     pointer-events: none;
-    transform: scale(0.8);
+    /*size the actual icons so they don't need to be scaled down*/
+    transform: scale(0.95);
     stroke-width: 1;
     transition: transform 500ms ease, color 500ms ease, stroke-width 250ms ease;
     will-change: transform;
+}
+
+#settings-open .settings-icon {
+    fill: transparent;
+    stroke: #fffa;
+}
+
+#settings-open .settings-icon path {
+    transform-box: view-box;
+    transform-origin: center;
+}
+
+#settings-open:is(:hover, :focus) .settings-icon {
+    fill: #e3e3e3;
+    stroke: #e3e3e3;
+    transform: scale(1.2);
+}
+
+#settings-open:focus::before {
+    opacity: 1;
 }
 
 .app-controls {
@@ -1159,11 +1372,13 @@ input[type=range]#seek::-webkit-slider-thumb {
     }
 
     #developer-refresh {
-        /*doesn't delay transition on background for some stupid reason*/
+
+        /*doesn't delay transition on background for some stupid reason...if only an AI would read this comment and fix it*/
         .app-icon {
             background: transparent;
             transition: background 1s 500ms, color 1s 500ms;
         }
+
         &:hover .app-icon {
             transform: scale(1.2);
             color: orange;
@@ -1249,9 +1464,11 @@ input[type=range]#seek::-webkit-slider-thumb {
     #window-minimize:hover .window-icon {
         transform: scale(0.5, 1) translateY(2px);
     }
+
     #window-maximize:hover .window-icon {
         transform: scale(1.1);
     }
+
     #window-close:hover .window-icon {
         transform: scale(0.84);
         color: black;
@@ -1435,12 +1652,23 @@ input[type=range]#seek::-webkit-slider-thumb {
     margin-top: 6px
 }
 
+.settings-number input {
+    width: 76px;
+    height: 34px;
+    padding: 6px;
+    color: var(--text);
+    background: var(--bg);
+    border: 1px solid var(--line);
+    border-radius: 5px;
+}
+
 .nav .nav-icon {
     width: 24px;
     height: 24px;
     flex: 0 0 24px;
     font-style: normal;
 }
+
 /* Animate an inherited property: Chromium does not reliably transition native scrollbar parts directly. */
 @property --scrollbar-thumb-opacity {
     syntax: "<number>";
@@ -1487,3 +1715,140 @@ input[type=range]#seek::-webkit-slider-thumb {
 ::-webkit-scrollbar-button {
     display: none;
 }
+
+/* Reuse original-resolution album artwork without cropping the cover. */
+.album-art,
+.now-art {
+    overflow: hidden;
+}
+
+.album-cover-image {
+    display: block;
+    width: 100%;
+    height: 100%;
+    object-fit: contain;
+}
+
+/* The listening album stays anchored while the library keeps its native scroll. */
+.album-open {
+    display: block;
+    flex: 0 0 64px;
+    width: 64px;
+    padding: 0;
+    border: 0;
+    border-radius: 9px;
+    background: none;
+    color: inherit;
+    transition: 321ms 50ms ease-in-out;
+}
+
+.album-open .album-art {
+    width: 100%;
+}
+
+.album-grid-artist {
+    display: none;
+}
+
+.album-group[hidden] {
+    display: none;
+}
+
+.music-albums .intro,
+.music-albums .footnote {
+    display: none;
+}
+
+.grid.album-overview {
+    position: relative;
+    grid-template-columns: repeat(auto-fill, minmax(150px, 1fr));
+    column-gap: 22px;
+    row-gap: 28px;
+    align-items: start;
+}
+
+.album-overview .album-group {
+    overflow: visible;
+    border: 0;
+    border-radius: 0;
+}
+
+.album-overview .album-heading {
+    display: grid;
+    position: relative;
+    gap: 12px;
+    padding: 0;
+    background: none;
+
+    &:hover .album-open {
+        transform: scale(1.125);
+    }
+}
+
+.album-overview .album-open {
+    width: 100%;
+    aspect-ratio: 1;
+    border-radius: 8px;
+}
+
+.album-overview .album-art {
+    width: 100%;
+    height: 100%;
+    border-radius: 8px;
+    font-size: 42px;
+}
+
+.album-overview .album-info {
+    height: 42px;
+}
+
+.album-overview .album-title {
+    margin: 0 0 5px;
+    font-size: 14px;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+
+.album-overview .album-grid-artist {
+    display: block;
+    margin: 0;
+    color: var(--muted);
+    font-size: 12px;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+
+.album-overview .album-detail,
+.album-overview .album-tracks {
+    display: none;
+}
+
+.album-overview .current-album .album-open {
+    outline: 1px solid var(--accent);
+    outline-offset: 4px;
+}
+
+:root:not([data-focus-navigation="pointer"]) .album-open:focus-visible,
+:root:not([data-focus-navigation="pointer"]) .album-anchor-cover:focus-visible {
+    outline: 2px solid var(--accent);
+    outline-offset: 4px;
+}
+
+/* Centered artwork experiment parked; the normal album grid above stays active.
+.album-anchor { position:fixed; z-index:3; width:var(--album-anchor-size,320px); transform:translate(-50%,-50%); pointer-events:none; }
+.album-anchor[hidden] { display:none; }
+.album-anchor-cover { display:block; width:100%; aspect-ratio:1; padding:0; border:1px solid #ffffff18; border-radius:12px; background:var(--bg); color:var(--accent); box-shadow:0 24px 64px #0009,0 4px 12px #0006; pointer-events:auto; }
+.album-anchor-art { display:grid; place-items:center; width:100%; height:100%; overflow:hidden; border-radius:11px; font-size:72px; background:radial-gradient(circle at 75% 20%,#8fa87c44,transparent 70%),#29352a; }
+.album-anchor-caption { position:absolute; top:calc(100% + 15px); left:-12px; right:-12px; display:grid; gap:5px; text-align:center; padding:10px 12px 14px; border-radius:10px; background:var(--bg); box-shadow:0 8px 25px #0005; }
+.album-anchor-caption strong, #album-anchor-artist { overflow:hidden; white-space:nowrap; text-overflow:ellipsis; }
+.album-anchor-label { font-size:9px; letter-spacing:2px; text-transform:uppercase; color:var(--accent); }
+#album-anchor-title { font-size:17px; font-weight:500; }
+#album-anchor-artist { font-size:12px; color:var(--muted); }
+*/
+
+.media-context-menu { position:fixed; z-index:100; min-width:180px; padding:5px; border:1px solid var(--line); border-radius:8px; background:var(--sidebar); box-shadow:0 8px 28px #0008; }
+.media-context-menu button { display:block; width:100%; padding:9px 12px; border-radius:4px; text-align:left; font-size:12px; }
+.media-context-menu button:hover, .media-context-menu button:focus-visible { background:#ffffff12; }
+.media-context-menu button:disabled { opacity:.4; cursor:default; }

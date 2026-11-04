@@ -52,3 +52,16 @@ test('playback persistence cannot undo library edits or developer settings',asyn
   await backend.call('folders.remove',{folder:f.media});library=await backend.call('library.get');
   assert.deepEqual(library.items,[]);assert.deepEqual(library.state.favorites,[id]);
 });
+
+
+test('resume bookmark save times persist across restarts without refreshing unrelated songs',async t=>{
+  const f=fixture(t);let {backend}=await f.open();
+  await backend.call('playback.save',{positions:{song:37,film:200},positionSavedAt:{song:1000,film:2000,missing:3000},dll:''});
+  await backend.close();({backend}=await f.open());
+  let library=await backend.call('library.get');
+  assert.deepEqual(library.state.positionSavedAt,{song:1000,film:2000});
+  await backend.call('playback.save',{positions:{song:37,film:220},positionSavedAt:{song:1000,film:9000},dll:''});
+  library=await backend.call('library.get');assert.equal(library.state.positionSavedAt.song,1000);
+  await backend.call('playback.save',{positions:{song:0},positionSavedAt:{song:1000},dll:''});
+  library=await backend.call('library.get');assert.deepEqual(library.state.positionSavedAt,{});
+});
