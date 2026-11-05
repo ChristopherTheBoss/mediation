@@ -25,6 +25,18 @@ For a packaged release, include native/mumedia-library.exe alongside the libmpv 
 
 ## Where to start reading
 
+Waveforms use `waveform.generate` with an indexed music ID. Electron starts a separate, lazy Rust worker so decoding cannot block the library connection. Only one track is decoded at a time; rapid skips retain one active job and the latest waiting track. The interface ignores late results for older tracks. Unsupported audio leaves the ordinary seek bar available.
+
+`src/waveform.rs` streams audio through Symphonia and uses audio-waveform's RMS/downsampling math plus audio-waveform-render's SVG renderer. It combines channel energy before reduction to avoid opposite-phase cancellation, normalizes once over the whole track, and stores 100 u8 amplitudes per second. A four-minute track uses 24,000 amplitude bytes plus a 48-byte header; these are uncompressed, lossy amplitude envelopes, not audio. The mirrored overview uses at most 2,048 points in a 2048 × 32 SVG. The interface stretches this overview to the rail and clips a colored copy for progress without regenerating geometry on playback ticks.
+
+The `waveforms` directory beside SQLite contains a `.wave` amplitude file and a reusable `.svg` per source. Source path, byte length, modification timestamp, and extraction version invalidate the cache. Files are replaced through temporary files; truncated amplitude caches regenerate automatically. Originals are never rewritten. Long tracks retain only a small decoded packet, a 10 ms window, and the growing amplitude envelope; generation is bounded to tracks shorter than 24 hours. Current Symphonia codec coverage does not include Opus or WMA, so libmpv may play files that cannot yet produce a waveform.
+
+For a standalone SVG export without opening Electron or a library database:
+
+    cargo run --release --locked --manifest-path backend/Cargo.toml --example waveform -- "song.flac" "previews/song.svg"
+
+The export example requires an unused `.svg` output filename and stores reusable amplitudes in `previews/waveform-cache`. Dependency notices are in [licenses](../licenses/waveform-dependencies.md). The magnifying-bubble design is bookmarked in [waveform-design.md](../waveform-design.md).
+
 Read these in order:
 
 1. src/backend.cjs starts the child process, assigns request IDs, and turns responses into JavaScript promises.
@@ -35,7 +47,7 @@ Read these in order:
 6. backend/src/store.rs owns SQLite and its transactions.
 7. backend/src/steam.rs imports Steam libraries, using the parser in keyvalues.rs.
 
-paths.rs contains lexical path normalization and containment checks. schema.sql defines schema version 3. Store upgrades version 1/2 tables transactionally, adds tag/duration fields, and schedules one metadata scan. lib.rs exposes modules so integration tests can exercise the same code as the executable.
+paths.rs contains lexical path normalization and containment checks. schema.sql defines schema version 4. Store upgrades version 1/2 tables transactionally, adds tag/duration fields, and schedules one metadata scan. Version 3 upgrades add the tag_processing table without rewriting media or claiming old files were processed. lib.rs exposes modules so integration tests can exercise the same code as the executable.
 
 Follow a favorite toggle as a first exercise: the renderer invokes library:favorite, Electron calls favorites.toggle, Service deserializes Favorite, and Store updates the favorites table inside a transaction. The resulting snapshot comes back through the same request ID.
 
@@ -51,9 +63,21 @@ Follow a favorite toggle as a first exercise: the renderer invokes library:favor
 
 The code uses ordinary functions and modules rather than an async runtime. Electron can submit concurrent requests; Rust processes them in order on one connection. A large scan can delay another library request, while the UI and libmpv continue running.
 
+## Native folder monitoring
+
+The primary library process starts with `--watch-folders` on Windows. `src/watch.rs` owns a native `ReadDirectoryChangesWatcher` from notify, which calls Win32 `ReadDirectoryChangesW`; the waveform worker never starts another watcher. The native event thread does not access SQLite. Responses and background events share a mutex around complete JSON lines, so concurrent notifications cannot corrupt the request protocol.
+
+Overlapping roots share recursive watches. Parent/nearest-existing-ancestor watches handle root removal, recreation, and intermediate-directory creation. Unavailable watches retry every five seconds; healthy trees are not polled. Adding/removing saved roots updates native subscriptions before replying. Watch cancellation completes before buffers and handles are released on shutdown. The application's own data directory is excluded to prevent SQLite/artwork/waveform writes from feeding back into scans.
+
+Native events become `library.changed` notifications with paths, an overflow flag, and optional warning. The event channel is bounded; overflow at either the Win32 buffer or our channel requests a full reconciliation. Electron's `library-monitor.cjs` coalesces events for 500 ms with a 2-second maximum wait, serializes updates, retains events received during an update, and retries unreadable files up to three times at two-second intervals. An explicit Rescan still forces metadata reads; startup uses cached metadata when source size and modification time match, except when the index requires rebuilding.
+
+`library.reconcile` validates changed paths against saved roots, scans only affected files/subtrees, and updates their presence inside one transaction. Offline roots and unreadable paths retain prior records. Non-media file changes are ignored except supported artwork. Directory scans reuse unchanged metadata. Renamed files keep the existing path-based ID policy: the new path receives a new ID, while old favorites/bookmarks remain stored under their previous IDs. Active playback is not restarted or sought, and its displayed metadata/cover remain available if the source leaves the index. Artwork replacements keep the old image visible until the new one loads.
+
+The Windows dependency is pinned to **notify 9.0.0-rc.7**, whose Windows backend explicitly turns zero-byte/`ERROR_NOTIFY_ENUM_DIR` completions into rescan events; the older 8.2 backend does not do this. This is a prerelease dependency; review updates before changing the pin. Sources: [notify Windows backend](https://github.com/notify-rs/notify/blob/main/notify/src/windows.rs), [Microsoft ReadDirectoryChangesW](https://learn.microsoft.com/en-us/windows/win32/api/winbase/nf-winbase-readdirectorychangesw). Notices are in [licenses](../licenses/folder-monitoring-dependencies.md).
+
 ## Protocol
 
-The process takes --data-dir <directory>. Only Electron's main process holds its stdin/stdout pipes. stdout contains protocol messages only; startup errors go to stderr.
+The process takes --data-dir <directory> and optionally --watch-folders. Only Electron's main process holds its stdin/stdout pipes. stdout contains protocol messages only; startup errors go to stderr. Background events have `event` and `value` instead of a request ID.
 
 Example request:
 
@@ -65,6 +89,13 @@ Successful responses have id, ok:true, and value. Failed operations have id, ok:
 | --- | --- | --- |
 | library.get | none | Snapshot |
 | library.scan | none | Scan, persist, then snapshot with warnings |
+| library.reconcile | paths: string[], full?: boolean, force?: boolean | Reconcile changed paths (or the whole index), then snapshot with changed/artworkChanged/retryPaths |
+| waveform.generate | id: string | Cached/generated amplitude overview SVG and duration |
+| artwork.embedded | id: string | Cached embedded-art candidates |
+| artwork.inspect | id: string | Strict embedded-image extraction for tag-editor analysis; fails on unreadable tags or image limits instead of silently skipping them |
+| metadata.read | id: string | Current file tags, SHA-256, writable/protection status, processing stamp, matching undo patches, and default undo preference |
+| metadata.save | id, expectedSha256, tags: MediaTags, saveUndoPatch: boolean | Reconciled snapshot with edit.changed and edit.undoPatch |
+| metadata.restore | id, expectedSha256, patchId | Reconciled snapshot after verified binary restoration |
 | folders.add | folders: string[] | Add folders and scan |
 | folders.remove | folder: string | Remove a root and scan |
 | favorites.toggle | id: string | Updated snapshot |
@@ -74,15 +105,19 @@ Successful responses have id, ok:true, and value. Failed operations have id, ok:
 | steam.import | file: string | Updated snapshot with warnings |
 | shutdown | none | closed:true, then exit |
 
-Snapshots have protocolVersion:1, state, items, settings, and hasIndex. The writable boolean settings.set keys are developer_refresh_button and music_pad_track_numbers. music_media_break_ms accepts integer milliseconds from 0 through 120000; Electron defaults to 3000 when absent. Track-number padding defaults to enabled when its setting is absent. Steam source and migration/index markers are managed by the backend itself.
+Snapshots have protocolVersion:1, state, items, settings, and hasIndex. The writable boolean settings.set keys are developer_refresh_button, music_pad_track_numbers, and music_save_undo_patch. music_media_break_ms accepts integer milliseconds from 0 through 60000; Electron defaults to 3000 when absent. Track-number padding defaults to enabled when its setting is absent; saving undo patches defaults to disabled. Steam source and migration/index markers are managed by the backend itself.
 
 Requests are limited to 16 MiB. The adapter bounds buffered responses and times out a stalled operation after 120 seconds. A crash, malformed response, or timeout rejects pending requests and shows an app notice. It does not silently fall back to a different database implementation. Restart the app after fixing the cause.
+
+Electron allows 10 minutes for metadata commands because hashing, staging, and reverse-patch verification can read the whole file several times. Metadata writes accept only indexed music IDs within saved roots, reject symlink descendants and stale expected hashes, and never accept arbitrary source paths from the renderer. The tag object uses the existing eleven optional camelCase MediaTags fields. Omitted/null fields mean blank values, so send the complete edited form rather than a partial field patch. The backend stages changes, verifies the requested fields, creates any requested reverse patch, and replaces the source before reconciling SQLite. See [metadata-engine.md](../metadata-engine.md).
+
+Successful saves and restores store a current engine processing stamp and set the file read-only. A matching complete file hash authorizes later writes to µmedia-protected files; foreign read-only files are not unlocked. Snapshot music items include `tagging: {status, stamp, engineVersion}`. `stamp` contains engineVersion, engineRevision, sha256, processedAt, bytes, and modifiedNs (a string, preserving nanosecond precision). The batch UI reads each selected file and merges only explicitly selected changes into its current tags, then invokes metadata.save sequentially; it does not submit partial tags directly or promise a batch transaction.
 
 On quit, Electron saves the current playback state, waits for shutdown, and then quits. Closing the parent's input also ends the Rust process. Scans and storage operations finish in request order; no renderer holds a database connection.
 
 ## Data compatibility
 
-The database remains library.sqlite in the same data directory. Existing schema versions 1 and 2 upgrade transactionally to version 3; a newer version is rejected before schema changes. Old library.json is imported once and left unchanged. Malformed JSON reports an error and can be corrected before retrying.
+The database remains library.sqlite in the same data directory. Existing schema versions 1, 2, and 3 upgrade transactionally to version 4; a newer version is rejected before schema changes. Old library.json is imported once and left unchanged. Malformed JSON reports an error and can be corrected before retrying.
 
 Media IDs retain the previous 24-character SHA-256 prefix of the absolute path, lowercased on Windows. Steam IDs remain steam:<AppID>. Favorites and resume positions stay attached to those IDs. Files returning to the same path recover their saved state.
 
@@ -90,7 +125,7 @@ Unavailable folders keep cached media. Unreadable Steam libraries/manifests keep
 
 Playback saves update only positions and the libmpv selection. They cannot overwrite folder edits, favorites, or developer settings that changed while a scan was running. SQLite writes use transactions, foreign keys, a busy timeout, and WAL mode.
 
-To back up the library, close the app and copy library.sqlite. Leave the JSON backup alone until you no longer need it.
+To back up the library, close the app and copy library.sqlite. Include tag-patches/ to retain binary undo history; a patch still needs its matching edited media file. Leave the JSON backup alone until you no longer need it.
 
 ## Checks
 
@@ -110,7 +145,7 @@ Live Electron checks additionally verified initial migration, cached startup on 
 
 ## Next additions
 
-metadata.rs now reads common tags through Lofty, skips embedded cover-art loading, and falls back to filenames for unsupported or damaged metadata. The media record includes tags and optional duration; SQLite stores these alongside the stable media ID. Music groups albums in the renderer using album/album artist and orders their tracks by disc/track number. Editing tags, relationships between works/versions, artwork, and folder watching remain future additions.
+metadata.rs reads common tags through Lofty, skips embedded cover-art loading, and falls back to filenames for unsupported or damaged metadata. The media record includes tags and optional duration; SQLite stores these alongside the stable media ID. Music groups albums in the renderer using album/album artist and orders their tracks by disc/track number. Native Windows media-folder monitoring, on-demand artwork, single/batch manual tag editing, version/hash stamps, read-only protection, and optional verified reverse patches are implemented. Library-only overrides, relationships between works/versions, Steam-manifest watching, and native monitoring on other platforms remain future additions.
 
 ### Album artwork
 

@@ -9,6 +9,9 @@ CREATE TABLE IF NOT EXISTS media (
 CREATE TABLE IF NOT EXISTS favorites (media_id TEXT PRIMARY KEY REFERENCES media(id));
 CREATE TABLE IF NOT EXISTS positions (media_id TEXT PRIMARY KEY REFERENCES media(id), seconds REAL NOT NULL CHECK(seconds >= 0));
 CREATE INDEX IF NOT EXISTS media_browse ON media(present,kind,title);
+CREATE TABLE IF NOT EXISTS tag_processing (
+ media_id TEXT PRIMARY KEY REFERENCES media(id), stamp TEXT NOT NULL
+);
 CREATE TABLE IF NOT EXISTS games (
  id TEXT PRIMARY KEY, appid TEXT NOT NULL UNIQUE, title TEXT NOT NULL, path TEXT NOT NULL, library TEXT NOT NULL,
  manifest TEXT NOT NULL, bytes REAL NOT NULL, modified REAL NOT NULL, buildid TEXT NOT NULL, state_flags INTEGER NOT NULL,

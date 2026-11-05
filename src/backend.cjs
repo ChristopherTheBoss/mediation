@@ -15,11 +15,12 @@ function backendExecutable(){
 // Each request has an ID so several Electron actions can safely await the same process.
 // Rust serializes storage operations; no network port or renderer filesystem access is needed.
 class LibraryBackend extends EventEmitter{
-  constructor(directory,{executable=backendExecutable(),timeoutMs=120000}={}){
+  constructor(directory,{executable=backendExecutable(),timeoutMs=120000,watchFolders=false}={}){
     super();
     this.pending=new Map();this.nextId=1;this.buffer='';this.stderr='';this.failure=null;this.closing=false;
     this.timeoutMs=timeoutMs;
-    this.child=spawn(executable,['--data-dir',directory],{cwd:path.resolve(__dirname,'..'),windowsHide:true,stdio:['pipe','pipe','pipe']});
+    this.responseSequences=new WeakMap();
+    this.child=spawn(executable,['--data-dir',directory,...(watchFolders?['--watch-folders']:[])],{cwd:path.resolve(__dirname,'..'),windowsHide:true,stdio:['pipe','pipe','pipe']});
     this.closed=new Promise(resolve=>this.child.once('close',(code,signal)=>{
       this.exited=true;
       if(!this.closing||this.pending.size)this.fail(new Error('Rust library backend stopped ('+(signal||code)+'). '+this.stderr.trim()));
@@ -38,10 +39,20 @@ class LibraryBackend extends EventEmitter{
         const line=this.buffer.slice(0,end);this.buffer=this.buffer.slice(end+1);
         if(!line.trim())continue;
         try{
-          const response=JSON.parse(line),request=this.pending.get(response.id);
+          const response=JSON.parse(line);
+          if(response.event==='library.changed'){
+            const change=response.value;
+            if(!change||!Array.isArray(change.paths)||!change.paths.every(path=>typeof path==='string')||typeof change.overflow!=='boolean'||(change.warning!==undefined&&typeof change.warning!=='string'))throw new Error('Invalid library notification');
+            if(!this.closing)this.emit('library-change',change);
+            continue;
+          }
+          const request=this.pending.get(response.id);
           if(!request||typeof response.ok!=='boolean')throw new Error('Unexpected backend response');
           this.pending.delete(response.id);clearTimeout(request.timer);
-          if(response.ok)request.resolve(response.value);
+          if(response.ok){
+            if(response.value&&typeof response.value==='object')this.responseSequences.set(response.value,response.id);
+            request.resolve(response.value);
+          }
           else request.reject(new Error(response.error||'Rust library operation failed'));
         }catch(error){this.fail(new Error('Invalid Rust backend protocol: '+error.message));this.child.kill();return;}
       }
@@ -54,6 +65,7 @@ class LibraryBackend extends EventEmitter{
     this.pending.clear();
     if(!this.closing)this.emit('failure',error.message);
   }
+  sequenceOf(value){return value&&typeof value==='object'?this.responseSequences.get(value)||0:0;}
   call(method,params={},timeoutMs=this.timeoutMs){
     if(this.failure)return Promise.reject(this.failure);
     if(this.exited)return Promise.reject(new Error('Rust library backend is closed'));

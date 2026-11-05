@@ -50,6 +50,12 @@ Library-window shortcuts: Space for play/pause, left/right arrows to seek ten se
 
 Indexed extensions: MP3, FLAC, M4A, AAC, OGG, OPUS, WAV, WMA, AIFF, ALAC, MP4, MKV, WEBM, AVI, MOV, M4V, WMV, TS, MTS, MPEG, MPG. Codec support depends on libmpv.
 
+## Automatic library updates
+
+On Windows, saved music/video folders are monitored recursively through Win32 `ReadDirectoryChangesW` in the Rust backend. New files, removals, renames, tag edits, and album-art changes update the library automatically. Changes settle for 500 ms, with a 2-second maximum batching delay; ordinary updates reconcile the affected paths instead of walking the whole library. Playback, favorites, and resume positions are preserved.
+
+Parent watches catch library-root removal/recreation. Offline folders retain cached entries and are retried every 5 seconds until monitoring can resume. Temporarily locked files retain their metadata and receive up to three retries. Startup catches changes made while the app was closed; notification overflow forces a full reconciliation. App data/cache writes are excluded to prevent update loops. **Settings → Library → Rescan library** remains available for a forced rescan. This currently monitors media folders, not Steam manifests.
+
 ## Play/pause animation
 
 The main transport icon uses two touching SVG paths and a local Anime.js timeline: triangle → overlapping bar → separated pause bars. The nose retreats as the left-edge corners open outward, redistributing the triangle’s area into the bar while the contour translates right. Pausing reverses the sequence. Actual playback changes the icon; repeated progress updates do not restart it. Toggling again mid-animation reverses from the displayed shape. Reduced-motion preferences switch directly to the destination icon.
@@ -58,17 +64,49 @@ Tune the base durations and easings in PLAY_PAUSE_MOTION at the top of src/play-
 
 While a track is playing, hold the right mouse button on the transport button to round the pause bars, lift them slightly, and spread them farther apart. The held face background fades to sunny yellow (#ffd84d) and returns to the normal accent on release. The cursor is hidden within the app while holding and restored on release. Release to return smoothly. Release outside the button, loss of focus, cancellation, or paused/ended playback clears the held pose. Seven shallow, concentric rainbow smile arcs grow from their centers while held and retract on release. Red is outermost, followed by orange, yellow, green, blue, indigo, and violet. The arcs use a relaxed 88-degree span, 0.4-unit strokes at 0.41-unit radial spacing, and normalized dash patterns to reveal all seven evenly. This decoration uses a separate 255 ms reversible animation and honors reduced motion. Tune PLAY_PAUSE_HOLD in src/play-pause.js.
 
+## Volume control
+
+The volume control uses an SVG cone with a rounded right end and a circular handle that grows with volume. The handle's size stays the same on and off hover. A transparent native range input retains live dragging and keyboard control. The fill uses the complete cone path at 100%, independent of the handle's size. Geometry lives in `renderVolumeMeter()` in src/renderer.js; colors and focus styling live in src/style.css.
+
+## Seek element
+
+Music now generates a compact SVG waveform on demand using a separate Rust worker. Amplitude data and SVGs are cached under the application's `waveforms` folder; playback ticks and pause/play toggles reuse the same geometry. Missing or unsupported audio retains the simple seek bar. The planned fixed-time-scale magnifying bubble is recorded in [waveform-design.md](waveform-design.md); it is not part of this first generation pass. See [the backend notes](backend/README.md) for extraction details and standalone SVG export.
+
+The player uses an empty `<media-seek id="seek" min="0" max="1" step="any" value="0" aria-label="Playback position"></media-seek>`. Its open Shadow DOM supplies default track, progress, and playhead visuals. Style their permanent containers using `media-seek::part(track)`, `media-seek::part(progress)`, and `media-seek::part(playhead)`. Default appearance and hover motion live in src/media-seek.css; the player placement stays in src/style.css under #seek.
+
+Optional direct children `<seek-track>`, `<seek-progress>`, and `<seek-playhead>` automatically enter the matching slots and replace only that default appearance. The part containers remain available to the same selectors. Supplied children can also be styled with ordinary page CSS. Removing a child restores its default. Use `display: none` on a part to omit that visual. Custom content inherits `--seek-fraction` (0–1), `--seek-position` (percentage), and `--seek-offset` (pixels) from its container.
+
+The component provides value/valueAsNumber, min, max, step, disabled, focus(), blur(), and cancel(). Programmatic value changes are quiet. Pointer and native keyboard input emit input/change events from the host; canceled drags emit seekcancel and restore the starting value. A transparent native range supplies keyboard controls and accessibility while the visible parts use ordinary CSS. The renderer keeps its existing engine-timestamp interpolation, gives scrubbing priority, and cancels a drag when the current media changes. Production markup intentionally contains no explicit visual children.
+
 ## Music tags and albums
 
-Rust reads embedded title, artist, album, album artist, genre, year, track/disc numbers and totals, and available audio duration. MP3/ID3, FLAC, M4A/MP4, and Ogg/Opus are supported through Lofty, with best-effort reads for other supported containers. MP4 video tags are also read. Unsupported, missing, or damaged metadata falls back to filenames; media files are never modified.
+Rust reads embedded title, artist, album, album artist, genre, year, track/disc numbers and totals, and available audio duration. MP3/ID3, FLAC, M4A/MP4, and Ogg/Opus are supported through Lofty, with best-effort reads for other supported containers. MP4 video tags are also read. Unsupported, missing, or damaged metadata falls back to filenames. Scanning never modifies media files; the manual tag editor writes only when you save.
 
 Open **Music** to browse an album-cover grid. Left-click a cover to play its album when nothing is playing (including when playback is paused). A single click leaves active playback uninterrupted; double-click a different album or media item to switch to it. Quickly right-click a cover to open its tracks; hold right-click for 340 ms to open an actions menu with an 1,200 ms fade-in (also accessible with Shift+F10 or the Context Menu key). **All albums** returns to your browsing position. The currently playing album is outlined in the grid. Scrolling and scrollbar feedback stay native. The centered-cover and scroll-displacement experiment is commented out while we refine the regular grid; its controller remains in src/album-anchor.js for later work.
 
 Album title plus album artist (falling back to track artist) identifies a tagged album. Disc and track numbers control playback order. Untagged music is grouped by its full folder path, so unrelated folders with the same name stay separate. Album-cover playback queues the visible tracks in that group; initiating a track queues that album from the selected track (single-click when idle or paused, double-click to switch during active playback). Search includes artist, album, genre, year, and path. Favorites remain attached to individual tracks. Everything, Videos, and Games keep the existing tile layout. Tune grid and cover styling in src/style.css.
 
-Schema version 3 adds cached tags and durations. Existing libraries upgrade automatically and run one scan to fill metadata, preserving file IDs, favorites, settings, and resume positions. Later launches load the tagged index directly. Use **Rescan library** after changing tags in another program. Tag editing is future work. **Settings → Music → Pad track numbers with zeros** switches leading-zero padding on or off immediately. It is enabled by default and saved across restarts.
+Schema version 3 adds cached tags and durations. Existing libraries upgrade automatically and run one scan to fill metadata, preserving file IDs, favorites, settings, and resume positions. Later launches load the tagged index directly. Windows folder monitoring picks up changes from other tag editors; **Rescan library** remains available. **Settings → Music → Pad track numbers with zeros** switches leading-zero padding on or off immediately. It is enabled by default and saved across restarts.
 
-Music playback waits **3 seconds** when the queue naturally advances to another side or disc of the same album. Change the duration in **Settings → Music → Pause between sides or discs** (0 disables it; up to 120 seconds). Press Play during the wait to continue immediately. Selecting a track, using Next/Previous, or stopping cancels the pending wait. Ordinary tracks on the same side/disc and changes to unrelated albums receive no extra delay. Disc boundaries use disc-number tags, falling back to explicitly named CD/Disc/Disk folders; vinyl sides use explicit A1/B1-style track-number tags or folders named Side A/Side B. Rescan existing music to read those labels. Tracks are ordered by disc, side, then track number, with side headings in the album track list. No side boundaries are inferred from track counts or durations. This feature changes main-process and Rust code, so restart the app to load it.
+### Manual tag editing and exact undo
+
+Right-click a track in an album's track list, or a music tile in Everything/Favorites, to edit its embedded tags. The held right-click menu also offers **Edit tags…**. Editable fields include title, artist, album, album artist, genre, year, track/disc numbers and totals, and vinyl side. Saving updates album grouping immediately. These are changes to the audio file, not library-only overrides; unsupported or independently read-only files cannot be saved. A file held open by a player may need to be released before replacement can succeed.
+
+Hold right-click on an album → **Edit album tags** to open its tracks together in the batch editor. This includes the full album even when search hides some tracks, with every field starting on Keep. The action is also available through Shift+F10 or the Context Menu key on the album cover.
+
+After opening an action menu with a right-button hold, keep holding, move onto an enabled item, and release to activate it. Releasing outside an enabled item leaves the menu open for ordinary clicking or keyboard selection.
+
+The tag editors display **Embedded album art** independently of folder covers. One track loads its embedded pictures automatically. For multiple selected tracks, click **Analyze**: identical image bytes produce one preview with resolution, one image's size, and the combined size in parentheses. Differing artwork is marked TBD. Inspection never changes the media files. Restart the app to load the new inspection commands.
+
+Version **0.2.0** records the engine version, processing time, and resulting file SHA-256 in SQLite and makes successfully saved files read-only. µmedia can edit its own protected files after checking their complete hash, then re-locks them. Approving unchanged tags records the stamp and protection without rewriting the file bytes. No app-specific stamp is embedded in the audio; that can change with a future MKA/custom-container design.
+
+Untracked files and files using an older engine automatically open the batch review workflow. Files changed externally or missing read-only protection also qualify. **Settings → Music → Review pending tags** reopens review; **Batch edit music** opens all music for selection. Select files, then choose **Keep**, **Set**, or **Clear** for each field. Keep preserves each track's own value. Press **Save selected and protect** to apply; opening or dismissing the workflow never modifies files. Batches report individual failures, retain failed selections for retry, and support stopping after the current file. Dismissed candidates do not repeatedly reopen during the same page session.
+
+Enable **Save an undo patch** before saving to retain a binary reverse delta. The editor reconstructs and compares every original byte before committing the edit. **Settings → Music → Save undo patches by default** remembers your preference; it starts disabled. Reopen the editor and choose **Restore original bytes** to undo a matching edit. Multiple edits are undone newest first. Changed files and corrupted patches are refused. Without a saved patch, changing tags back does not promise the original binary layout.
+
+Patches are stored in **tag-patches/** beside library.sqlite; **Open patch folder** reveals them. Keep this folder when backing up undo history. Patches require the exact edited file, may be large, and are not independent file backups. See [metadata-engine.md](metadata-engine.md) for verification, storage, and format details. Restart the app to load the new backend/preload commands; a renderer refresh alone is insufficient.
+
+Music playback waits **3 seconds** when the queue naturally advances to another side or disc of the same album. Change the duration in **Settings → Music → Pause between sides or discs** (0 disables it; up to 60 seconds). Press Play during the wait to continue immediately. Selecting a track, using Next/Previous, or stopping cancels the pending wait. Ordinary tracks on the same side/disc and changes to unrelated albums receive no extra delay. Disc boundaries use disc-number tags, falling back to explicitly named CD/Disc/Disk folders; vinyl sides use explicit A1/B1-style track-number tags or folders named Side A/Side B. Rescan existing music to read those labels. Tracks are ordered by disc, side, then track number, with side headings in the album track list. No side boundaries are inferred from track counts or durations. This feature changes main-process and Rust code, so restart the app to load it.
 
 ## Games and Steam import
 
@@ -84,7 +122,7 @@ Open **Settings** at the bottom of the sidebar. The **Donation** submenu has a p
 
 
 
-Enable **Settings → Developer → Developer mode** to display **Refresh app** in the library header and enable **F12** to open or focus the existing detached DevTools. F12 works while typing or using Settings and keeps DevTools open when pressed in their frontend. This reuses the existing saved refresh-button preference. It reloads HTML, CSS, and renderer JavaScript from disk without using the cache. Playback continues and the toggle is saved across restarts. Changes to the main process or preload still require restarting the app.
+Enable **Settings → Developer → Developer mode** to display **Refresh app** in the library header and enable **F12** to open or focus the existing detached DevTools. F12 works while typing or using Settings and keeps DevTools open when pressed in their frontend. This reuses the existing saved refresh-button preference. It reloads HTML, CSS, and renderer JavaScript from disk without using the cache. Playback continues and the toggle is saved across restarts. **Ctrl + right-click Refresh** saves playback positions, closes the backend workers, and restarts the entire app to load main-process/preload changes. The development launcher also prepares updated Rust binaries before reopening the library.
 
 **Settings → Developer → Force sRGB** controls Chromium's display-color override. It defaults to enabled to preserve the current appearance; disabling it restores automatic display color management on the next app launch. The UI shows the active mode and whether a restart is pending. Toggling this setting does not interrupt playback or restart the app. It is saved in display-settings.json beside the library because the switch must be applied before Chromium startup, before the Rust settings are available. Reloading the interface alone cannot apply the new output mode.
 
@@ -175,7 +213,9 @@ If you had the previous version open, quit µmedia using its main library window
 - src/mpv.cjs: libmpv C API bindings
 - src/video-surface.cjs: native Windows video surface and resize handling
 - backend/src/scanner.rs: folder scanning and stable media identification
-- backend/src/metadata.rs: read-only embedded tags and audio duration through Lofty
+- backend/src/metadata.rs: embedded-tag and audio-duration reading through Lofty
+- backend/src/tag_editor.rs, reverse_patch.rs, file_edit.rs: staged tag writes, verified binary undo, and file replacement
+- src/tag-editor.js: manual tag editor and undo controls
 - backend/src/store.rs and schema.sql: SQLite storage and one-time JSON migration
 - backend/src/steam.rs and keyvalues.rs: Steam detection, library and appmanifest import
 - backend/src/service.rs and main.rs: typed commands and JSON process protocol

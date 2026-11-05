@@ -1,4 +1,4 @@
-//! SQLite belongs to one process and one connection.
+//! Each process owns one connection; SQLite coordinates concurrent writers.
 //! Transactions roll back automatically if any statement returns an error.
 use crate::{
     models::{Game, Media, MediaTags, ScanResult, Snapshot, State, SteamResult},
@@ -25,7 +25,7 @@ impl Store {
         connection.busy_timeout(Duration::from_secs(5))?;
         connection.execute_batch("PRAGMA foreign_keys=ON;")?;
         let version: i64 = connection.query_row("PRAGMA user_version", [], |row| row.get(0))?;
-        if version > 3 {
+        if version > 4 {
             bail!("This library was created by a newer version of µmedia");
         }
         connection.execute_batch("PRAGMA journal_mode=WAL;")?;
@@ -50,7 +50,7 @@ impl Store {
                     set_setting(connection, "index_initialized", "0")?;
                 }
             }
-            connection.execute_batch("PRAGMA user_version=3;")?;
+            connection.execute_batch("PRAGMA user_version=4;")?;
             Ok(())
         })?;
         if store.setting("legacy_imported")?.is_none() {
@@ -112,7 +112,9 @@ impl Store {
             favorites,
             positions,
             position_saved_at: serde_json::from_str(
-                &self.setting("position_saved_at")?.unwrap_or_else(|| "{}".into()),
+                &self
+                    .setting("position_saved_at")?
+                    .unwrap_or_else(|| "{}".into()),
             )?,
             dll: self.setting("dll")?.unwrap_or_default(),
         })
@@ -120,6 +122,7 @@ impl Store {
 
     pub fn snapshot(&self) -> Result<Snapshot> {
         let state = self.state()?;
+        let stamps = self.tag_stamps()?;
         // Filtering by current roots also handles an interrupted folder-removal scan.
         let mut items = Vec::new();
         for item in self.media()? {
@@ -128,7 +131,16 @@ impl Store {
                 .iter()
                 .any(|folder| paths::contains(folder, &item.path))
             {
-                items.push(serde_json::to_value(item)?);
+                let mut value = serde_json::to_value(&item)?;
+                if item.kind == "music" {
+                    let stamp = stamps.get(&item.id);
+                    value["tagging"] = serde_json::json!({
+                        "status": crate::tag_tracking::status(&item, stamp),
+                        "stamp": stamp,
+                        "engineVersion": crate::tag_tracking::ENGINE_VERSION,
+                    });
+                }
+                items.push(value);
             }
         }
         for game in self.games()? {
@@ -177,6 +189,40 @@ impl Store {
                 })
             })?
             .collect::<rusqlite::Result<Vec<_>>>()?)
+    }
+
+    pub fn tag_stamps(&self) -> Result<BTreeMap<String, crate::tag_tracking::Stamp>> {
+        let mut query = self
+            .connection
+            .prepare("SELECT media_id,stamp FROM tag_processing")?;
+        let rows = query.query_map([], |row| {
+            Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?))
+        })?;
+        let mut result = BTreeMap::new();
+        for row in rows {
+            let (id, json) = row?;
+            result.insert(id, serde_json::from_str(&json)?);
+        }
+        Ok(result)
+    }
+
+    pub fn tag_stamp(&self, id: &str) -> Result<Option<crate::tag_tracking::Stamp>> {
+        let value: Option<String> = self
+            .connection
+            .query_row(
+                "SELECT stamp FROM tag_processing WHERE media_id=?1",
+                [id],
+                |row| row.get(0),
+            )
+            .optional()?;
+        value
+            .map(|value| serde_json::from_str(&value).map_err(Into::into))
+            .transpose()
+    }
+
+    pub fn save_tag_stamp(&self, id: &str, stamp: &crate::tag_tracking::Stamp) -> Result<()> {
+        self.connection.execute("INSERT INTO tag_processing(media_id,stamp) VALUES (?1,?2) ON CONFLICT(media_id) DO UPDATE SET stamp=excluded.stamp", params![id, serde_json::to_string(stamp)?])?;
+        Ok(())
     }
 
     pub fn games(&self) -> Result<Vec<Game>> {
@@ -251,7 +297,12 @@ impl Store {
         })
     }
 
-    pub fn save_playback(&self, positions: &BTreeMap<String, f64>, saved_at: &BTreeMap<String, u64>, dll: &str) -> Result<()> {
+    pub fn save_playback(
+        &self,
+        positions: &BTreeMap<String, f64>,
+        saved_at: &BTreeMap<String, u64>,
+        dll: &str,
+    ) -> Result<()> {
         self.transaction(|connection| {
             connection.execute("DELETE FROM positions", [])?;
             for (id, seconds) in positions {
@@ -261,17 +312,41 @@ impl Store {
                 connection.execute("INSERT OR IGNORE INTO media(id) VALUES (?1)", [id])?;
                 connection.execute("INSERT INTO positions VALUES (?1,?2)", params![id, seconds])?;
             }
-            let timestamps: BTreeMap<_, _> = saved_at.iter()
+            let timestamps: BTreeMap<_, _> = saved_at
+                .iter()
                 .filter(|(id, _)| positions.get(*id).is_some_and(|seconds| *seconds > 0.0))
                 .collect();
-            set_setting(connection, "position_saved_at", &serde_json::to_string(&timestamps)?)?;
+            set_setting(
+                connection,
+                "position_saved_at",
+                &serde_json::to_string(&timestamps)?,
+            )?;
             set_setting(connection, "dll", dll)
         })
     }
 
     pub fn update_index(&self, result: &ScanResult, folders: &[String]) -> Result<()> {
+        self.update_media(result, folders, None)
+    }
+
+    pub fn update_changed(
+        &self,
+        result: &ScanResult,
+        folders: &[String],
+        scopes: &[String],
+    ) -> Result<()> {
+        self.update_media(result, folders, Some(scopes))
+    }
+
+    fn update_media(
+        &self,
+        result: &ScanResult,
+        folders: &[String],
+        scopes: Option<&[String]>,
+    ) -> Result<()> {
         self.transaction(|connection| {
             for item in self.media()? {
+                if scopes.is_some_and(|scopes| !scopes.iter().any(|root| paths::contains(root, &item.path))) { continue; }
                 let keep = folders.iter().any(|root| paths::contains(root, &item.path))
                     && result.unreadable.iter().any(|root| paths::contains(root, &item.path));
                 connection.execute("UPDATE media SET present=?1 WHERE id=?2", params![keep, item.id])?;

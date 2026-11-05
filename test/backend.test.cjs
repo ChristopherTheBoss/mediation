@@ -12,6 +12,9 @@ test('Rust errors are isolated to a request and concurrent commands keep their i
   await assert.rejects(backend.call('favorites.toggle',{id:'missing'}),/Unknown media/);
   const replies=await Promise.all(Array.from({length:10},()=>backend.call('favorites.toggle',{id})));
   assert.deepEqual(replies.map(value=>value.state.favorites.length),[1,0,1,0,1,0,1,0,1,0]);
+  const sequence=replies.map(value=>backend.sequenceOf(value));
+  assert.ok(sequence.every((value,index)=>value>0&&(!index||value>sequence[index-1])),'snapshots carry private transport ordering for asynchronous publishers');
+  assert.equal(Object.keys(replies[0]).includes('sequence'),false,'transport metadata stays out of persisted and public snapshots');
   assert.deepEqual((await backend.call('library.get')).state.favorites,[]);
 });
 test('malformed transport requests return a structured error without killing the service',async t=>{

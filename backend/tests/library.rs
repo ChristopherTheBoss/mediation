@@ -247,15 +247,15 @@ fn playback_save_cannot_overwrite_folders_favorites_or_settings() {
 fn media_break_setting_is_bounded_and_persistent() {
     let root = temporary();
     let service = Service::open(root.path()).unwrap();
-    for value in [3000, 0, 120000] {
+    for value in [3000, 0, 60000] {
         let result = service.dispatch("settings.set", json!({"key":"music_media_break_ms","value":value})).unwrap();
         assert_eq!(result["settings"]["music_media_break_ms"], value.to_string());
     }
-    for value in [json!(-1), json!(120001), json!(3.5), json!(true), json!("3000")] {
+    for value in [json!(-1), json!(60001), json!(3.5), json!(true), json!("3000")] {
         assert!(service.dispatch("settings.set", json!({"key":"music_media_break_ms","value":value})).is_err());
     }
     drop(service);
-    assert_eq!(Service::open(root.path()).unwrap().store.snapshot().unwrap().settings["music_media_break_ms"], "120000");
+    assert_eq!(Service::open(root.path()).unwrap().store.snapshot().unwrap().settings["music_media_break_ms"], "60000");
 }
 
 #[test]
@@ -543,7 +543,7 @@ fn v2_upgrade_and_metadata_rescans_preserve_identity_and_saved_state() {
         connection
             .query_row("PRAGMA user_version", [], |row| row.get::<_, i64>(0))
             .unwrap(),
-        3
+        4
     );
     assert_eq!(
         connection

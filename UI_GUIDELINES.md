@@ -39,12 +39,15 @@ The current scrollbar width is 10 px, with a transparent 2 px border around the 
 
 - Use bundled Inter as the default interface font, with Segoe UI and sans-serif fallbacks. Keep intentional serif accents. Load fonts locally for offline use and distribute their copyright and SIL Open Font License notices with the app.
 - Favor a dark, restrained interface with an accent color for selection and interaction.
+- Show the seek outline for Tab or controller navigation. Mouse clicks and dragging may focus the seek control without showing its outline.
 - Keep sidebar icons muted at rest, more saturated when the sidebar is hovered, and strongest when selected or directly hovered.
 - Use transitions to make state changes readable without delaying interaction.
 - Tween search focus and blur from the currently displayed state. Keep gradient, text, and border changes coordinated; rapid focus changes must not restart from an endpoint. Keep the hue and breathing clocks continuous, and return to a plain background once unfocused and settled. A full transition takes 500 ms, with interrupted legs scaled by remaining distance; reduced motion applies the destination immediately. Tune SEARCH_STATE_MOTION in src/search-transition.js.
 - Preserve visible keyboard focus on interactive controls.
 - Show button focus outlines after Tab or Shift+Tab navigation, retaining them until pointer input resumes. Space alone must not reveal an outline on a mouse-focused button. Keep input-field focus feedback and current-album selection outlines independent of this button navigation mode.
 - Plain Space toggles playback throughout the app, including when a button or Settings has focus. Leave inputs, textareas, selects, code sections, and contenteditable fields to their own keyboard behavior. Ignore repeat, modified, already-handled, and composition key events. Apply the same rule in developer windows and the designer preview; tool-window requests route through the library's existing play action.
+
+- Keep the seek control usable as an empty media-seek element. Supply default track, progress, and playhead visuals internally; optional seek-track, seek-progress, and seek-playhead children replace their corresponding default appearance. Expose permanent ::part(track), ::part(progress), and ::part(playhead) containers for styling both default and custom presentations. Preserve native keyboard and accessibility support, prioritize scrubbing over playback updates, and cancel uncommitted drags on capture loss, focus loss, disconnection, or a media change.
 
 ## Media initiation
 
@@ -54,11 +57,13 @@ The current scrollbar width is 10 px, with a transparent 2 px border around the 
 - Save the outgoing playback position when switching media. Song resume bookmarks expire 24 hours after their last position update; an unchanged paused bookmark must not have its expiry extended by periodic saves. Video bookmarks retain their existing lifetime.
 - Playback context determines the start position: a song reached automatically after the previous item ends starts from the beginning; explicit selection may use its unexpired bookmark. An explicit start position, such as a future sequencer cue, takes precedence.
 - A quick right-click opens the representation's contents or details on release, without initiating playback. For an album, this means its track list.
-- Hold the right mouse button for 340 ms to open a context menu instead, with an 1,200 ms fade-in (instant with reduced motion). Releasing after a hold must not also open the contents. Cancel a pending hold on pointer cancellation, movement beyond 8 px, scrolling, loss of focus, or a view change. Provide keyboard access with Shift+F10 or the Context Menu key, and allow Escape to dismiss the menu.
+- Hold the right mouse button for 340 ms to open a context menu instead, with an 1,200 ms fade-in (instant with reduced motion). After the menu opens, allow moving onto an enabled action and releasing that same right click to activate it once. Releasing outside an enabled item leaves the menu available for ordinary selection, without also opening the contents. Cancel a pending hold on pointer cancellation, movement beyond 8 px before the menu opens, scrolling, loss of focus, or a view change. Closing/replacing the menu cancels release activation. Provide keyboard access with Shift+F10 or the Context Menu key, and allow Escape to dismiss the menu.
 - Keep inspection separate from initiation, and preserve the browsing position when returning from inspection.
 - Album covers are the first implementation. Apply the pattern consistently as other media representations are developed; media-specific initiation and inspection actions still need definition where they differ from playback and track lists.
 
 ## Music and metadata
+
+- The volume meter is a cone widening toward a curved right cap. Its circular handle grows with the volume value, with no size change on hover. Keep the full-height native input hit area and live volume updates; the filled shape must exactly cover the whole track at 100%, with no unfilled endpoint tail.
 
 - Browse music as album covers. Left-click plays the album only when nothing is actively playing; right-click opens its track list. Return to the previous browsing position when closing the list.
 - Keep the current Music view a regular album-cover grid with native scrolling. Highlight the current album without moving or enlarging its cover.
@@ -68,6 +73,14 @@ The current scrollbar width is 10 px, with a transparent 2 px border around the 
 - Make album and track playback use the displayed album order. Keep favorites attached to individual files.
 - Search embedded metadata as well as filenames and folders. Render metadata as text.
 - Keep unsupported or damaged tags from preventing a file from appearing in the library. Filename fallback must remain available.
+- Tag editors show embedded album art independently of folder covers. Single-track previews load automatically; multiple selections use Analyze. For byte-identical pictures, display one preview, its resolution and size, and the combined bytes of all copies in parentheses. Count tracks lacking artwork separately. Dissimilar-artwork presentation remains TBD; inspection must not modify media. Invalidate results when selection changes.
+- Batch tag fields default to Keep, preserving each file's own value. Set and Clear must be explicit; mixed titles or track numbers must never be replaced by the first file's values implicitly.
+- Offer Edit album tags in the album action menu, opening a batch scoped to the full album across discs, including tracks hidden by search. Preserve other albums and distinct album-artist groups; opening the editor must not start or interrupt playback.
+- Loading another folder, adding new batch targets, or replacing/clearing the selected group resets every field to Keep and clears old validation state. Completed batches also reset. Preserve edits while paging/collapsing the same group or retrying failures, and refresh Keep previews from current metadata. A previous album's artist/genre overrides must never carry into newly loaded files.
+- Group batch candidates by their directory hierarchy. Folder checkboxes include subfolders and reflect partial selections; browsing preserves global selections. Offer Select only this folder, show selection counts, and make clear that saving affects checked files across folders. Never add files outside the current batch implicitly.
+- Automatically initiate review for untracked/outdated music without modifying files until the user saves. Defer behind other dialogs or active text input, and avoid repeatedly reopening dismissed candidates during the same page session.
+- Successful saves record the engine version and resulting file hash in SQLite and make the file read-only. µmedia may temporarily unlock its own hash-matched files; do not clear independently applied read-only flags.
+- Keep batch progress and individual failures visible. Allow stopping between files; preserve failed selections for retry and keep undo patches separate per changed file.
 
 ## Playback icon animation
 

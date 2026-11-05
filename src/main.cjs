@@ -21,6 +21,8 @@ const windowIcon=path.join(__dirname,'assets','mumedia.png');
 const {readDefaultAccentColor,dimAccentColor}=require('./window-accent.cjs');
 const {attachResizeBorder}=require('./resize-border.cjs');
 const {LibraryBackend}=require('./backend.cjs');
+const {createLibraryMonitor}=require('./library-monitor.cjs');
+const {WaveformWorker}=require('./waveform-worker.cjs');
 const appId=value=>typeof value==='string'&&/^[1-9]\d{0,9}$/.test(value)&&Number(value)<=4294967295?value:null;
 const {Mpv,findMpvLibrary}=require('./mpv.cjs');
 const {createVideoSurface}=require('./video-surface.cjs');
@@ -34,15 +36,23 @@ const videoScaleTransition=createVideoScaleTransition();
 // Captured fresh at startup; the adjusted color never replaces the original.
 let defaultAccentColor=null,borderAccentColor=null;
 let artwork;
+let waveforms;
+let libraryMonitor;
+let acceptedLibrarySequence=0;
 let win,video,mpv,state,items=[],queue=[],index=-1,last={},backend,backendSettings={},backendHasIndex=false,saveChain=Promise.resolve(),scanPromise;
 let playRequest=0;
+let restartRequested=false;
 const mediaBreak=createMediaBreak({advance:next=>playAt(next,{reason:'queue-ended'}),changed:()=>sendPlayback(),failure:message=>send('notice',message)});
 function send(channel,data){if(win && !win.isDestroyed()) win.webContents.send(channel,data);}
 function sendPlayback(){send('playback',{...last,current:queue[index]||null,index,queue,intermission:mediaBreak.pending});}
 function save(){const value=JSON.parse(JSON.stringify({positions:state.positions,positionSavedAt:state.positionSavedAt||{},dll:state.dll}));saveChain=saveChain.catch(()=>{}).then(()=>backend.call('playback.save',value));return saveChain;}
-function snapshot(){return {items,folders:state.folders,favorites:state.favorites,positions:state.positions,queue,index,current:queue[index]||null,engine:!!mpv,engineAvailable:process.platform==='win32'&&!!findMpvLibrary(state.dll),developerRefreshEnabled:backendSettings.developer_refresh_button==='1',forceSrgbEnabled:colorProfile.enabled,forceSrgbActive:colorProfile.active,musicTrackNumberPadding:backendSettings.music_pad_track_numbers!=='0',musicMediaBreakMs:mediaBreakDuration(backendSettings),steamSource:backendSettings.steam_source||''};}
+function snapshot(){return {items,folders:state.folders,favorites:state.favorites,positions:state.positions,queue,index,current:queue[index]||null,engine:!!mpv,engineAvailable:process.platform==='win32'&&!!findMpvLibrary(state.dll),developerRefreshEnabled:backendSettings.developer_refresh_button==='1',forceSrgbEnabled:colorProfile.enabled,forceSrgbActive:colorProfile.active,musicTrackNumberPadding:backendSettings.music_pad_track_numbers!=='0',musicMediaBreakMs:mediaBreakDuration(backendSettings),musicSaveUndoPatch:backendSettings.music_save_undo_patch==='1',steamSource:backendSettings.steam_source||''};}
 function remember(){rememberPosition(state,items.find(item=>item.id===queue[index]),last);}
 function acceptLibrary(value){
+  const sequence=backend.sequenceOf(value);
+  // Promise chains can finish out of order even though Rust handles requests serially.
+  if(sequence&&sequence<acceptedLibrarySequence)return false;
+  acceptedLibrarySequence=Math.max(acceptedLibrarySequence,sequence);
   const positions=state?.positions,positionSavedAt=state?.positionSavedAt,dll=state?.dll;
   state=value.state;
   // Playback can advance while a Rust scan is running; keep the current session's positions.
@@ -51,8 +61,16 @@ function acceptLibrary(value){
   if(dll!==undefined)state.dll=dll;
   items=value.items.sort((a,b)=>a.title.localeCompare(b.title));
   backendSettings=value.settings;backendHasIndex=value.hasIndex;
+  return true;
 }
-function publishLibrary(value){acceptLibrary(value);const result={...snapshot(),warnings:value.warnings||[]};send('library',result);return result;}
+function publishLibrary(value){
+  const accepted=acceptLibrary(value);
+  if(value.artworkChanged)artwork?.clear();
+  // A newer snapshot already contains these index changes; still deliver artwork invalidation.
+  if(!accepted&&!value.artworkChanged)return snapshot();
+  const result={...snapshot(),warnings:accepted?value.warnings||[]:[],...(value.artworkChanged?{artworkChanged:true}:{})};
+  send('library',result);return result;
+}
 let steamScanPromise;
 async function refreshGames({choose=false,prompt=false}={}){
   if(steamScanPromise){await steamScanPromise;return refreshGames({choose,prompt});}
@@ -161,8 +179,19 @@ function handle(name,fn){ipcMain.handle(name,async(event,...args)=>{
   try{return {ok:true,value:await fn(...args)};}catch(e){return {ok:false,error:e.message};}
 });}
 app.whenReady().then(async()=>{
-  try{backend=new LibraryBackend(app.getPath('userData'));backend.on('failure',message=>send('notice',message));acceptLibrary(await backend.initialize());}catch(e){dialog.showErrorBox('µmedia library',e.message);app.quit();return;}
+  try{
+    backend=new LibraryBackend(app.getPath('userData'),{watchFolders:process.platform==='win32'});
+    libraryMonitor=createLibraryMonitor({
+      reconcile:params=>backend.call('library.reconcile',params),
+      publish:publishLibrary,
+      notice:message=>send('notice',message),
+    });
+    backend.on('library-change',change=>libraryMonitor.changed(change));
+    backend.on('failure',message=>send('notice',message));
+    acceptLibrary(await backend.initialize());
+  }catch(e){dialog.showErrorBox('µmedia library',e.message);app.quit();return;}
   artwork=new AlbumArtwork(dataDirectory,{inspect:data=>nativeImage.createFromBuffer(data).getSize(),embedded:id=>backend.call('artwork.embedded',{id})});
+  waveforms=new WaveformWorker(dataDirectory);
   protocol.handle('mumedia-art',request=>artwork.response(request.url));
   Menu.setApplicationMenu(null);
   win=new BrowserWindow({icon:windowIcon,frame:false,width:1340,height:880,minWidth:960,minHeight:650,title:'µmedia',backgroundColor:'#101311',webPreferences:{preload:path.join(__dirname,'preload.cjs'),contextIsolation:true,nodeIntegration:false,sandbox:true}});
@@ -196,8 +225,12 @@ app.whenReady().then(async()=>{
     if(typeof enabled!=='boolean')throw new Error('Invalid track-number padding setting');
     return publishLibrary(await backend.call('settings.set',{key:'music_pad_track_numbers',value:enabled}));
   });
+  handle('music:undo-patch-default',async enabled=>{
+    if(typeof enabled!=='boolean')throw new Error('Invalid undo patch setting');
+    return publishLibrary(await backend.call('settings.set',{key:'music_save_undo_patch',value:enabled}));
+  });
   handle('music:media-break',async milliseconds=>{
-    if(!Number.isInteger(milliseconds)||milliseconds<0||milliseconds>MAX_MEDIA_BREAK_MS)throw new Error('Side/disc pause must be between 0 and 120 seconds.');
+    if(!Number.isInteger(milliseconds)||milliseconds<0||milliseconds>MAX_MEDIA_BREAK_MS)throw new Error('Side/disc pause must be between 0 and 60 seconds.');
     const result=publishLibrary(await backend.call('settings.set',{key:'music_media_break_ms',value:milliseconds}));
     if(milliseconds===0&&mediaBreak.pending)await mediaBreak.finish();
     return {...result,...snapshot()};
@@ -207,6 +240,15 @@ app.whenReady().then(async()=>{
     // Reply before reloading so the invoking page can finish its request.
     setTimeout(()=>{if(!win.isDestroyed()&&!app.isQuitting)win.webContents.reloadIgnoringCache();},50);
     return {reloading:true};
+  });
+  handle('developer:restart',()=>{
+    if(backendSettings.developer_refresh_button!=='1')throw new Error('Enable Developer mode in Settings first.');
+    if(!restartRequested&&!app.isQuitting){
+      restartRequested=true;
+      // Reply first, then use the normal save-and-shutdown path.
+      setTimeout(()=>app.quit(),50);
+    }
+    return {restarting:true};
   });
   handle('window:control',action=>{
     if(action==='minimize')win.minimize();
@@ -219,7 +261,30 @@ app.whenReady().then(async()=>{
   win.on('maximize',sendWindowState);win.on('unmaximize',sendWindowState);
   win.webContents.on('did-finish-load',sendWindowState);
   handle('library:get',()=>snapshot());
+  handle('metadata:read',id=>backend.call('metadata.read',{id},600000));
+  let artworkAnalysisGeneration=0;
+  handle('metadata:artwork-cancel',()=>{artworkAnalysisGeneration++;return {canceled:true};});
+  handle('metadata:artwork',async ids=>{
+    const allowed=new Set(items.filter(item=>item.kind==='music').map(item=>item.id));
+    if(!Array.isArray(ids)||!ids.length||ids.length>100000||new Set(ids).size!==ids.length||!ids.every(id=>typeof id==='string'&&allowed.has(id)))throw new Error('Invalid artwork selection');
+    const token=++artworkAnalysisGeneration;
+    return require('./embedded-artwork.cjs').analyzeEmbeddedArtwork(ids,{
+      extract:id=>backend.call('artwork.inspect',{id},600000),
+      inspect:data=>nativeImage.createFromBuffer(data).getSize(),
+      active:()=>token===artworkAnalysisGeneration&&!app.isQuitting
+    });
+  });
+  handle('metadata:save',async edit=>{const value=await backend.call('metadata.save',edit,600000);return {...publishLibrary(value),edit:value.edit};});
+  handle('metadata:restore',async edit=>publishLibrary(await backend.call('metadata.restore',edit,600000)));
+  handle('metadata:patches-folder',async()=>{
+    const folder=path.join(dataDirectory,'tag-patches');await require('node:fs/promises').mkdir(folder,{recursive:true});
+    const error=await shell.openPath(folder);if(error)throw new Error(error);return {opened:true};
+  });
   handle('artwork:get',id=>artwork.resolve(items.find(item=>item.id===id),items));
+  handle('waveform:get',id=>{
+    if(typeof id!=='string'||!items.some(item=>item.id===id&&item.kind==='music'))throw new Error('Unknown music item');
+    return waveforms.get(id);
+  });
   handle('library:add',async()=>{
     const r=await dialog.showOpenDialog(win,{title:'Add media folders',properties:['openDirectory','multiSelections']});
     if(r.canceled) return snapshot();
@@ -273,7 +338,8 @@ app.whenReady().then(async()=>{
   win.on('closed',()=>{clearInterval(autosave);app.quit();});
   await win.loadFile(path.join(__dirname,'index.html'));
   if(app.isQuitting)return;
-  if(!backendHasIndex)await refresh();
+  // Reconcile changes made while the app was closed, reusing unchanged metadata.
+  libraryMonitor.changed({full:true,force:!backendHasIndex});await libraryMonitor.flush();
   if(app.isQuitting)return;
   await refreshGames().catch(e=>send('notice','Steam import: '+e.message));
   if(app.isQuitting)return;
@@ -283,9 +349,22 @@ let exiting=false;
 app.on('before-quit',event=>{
   if(exiting) return;
   event.preventDefault();exiting=true;app.isQuitting=true;
+  libraryMonitor?.stop();
   ++playRequest;mediaBreak.cancel();
   fullscreenTransition.cancel();videoScaleTransition.cancel();
   if(state) remember();
   if(mpv){mpv.close();mpv=null;}
-  (state?save():Promise.resolve()).catch(e=>dialog.showErrorBox('Save failed',e.message)).finally(async()=>{try{await backend?.close();}catch(e){dialog.showErrorBox('Library shutdown',e.message);}app.quit();});
+  (state?save():Promise.resolve()).catch(e=>dialog.showErrorBox('Save failed',e.message)).finally(async()=>{
+    try{await Promise.all([backend?.close(),waveforms?.close()]);}catch(e){dialog.showErrorBox('Library shutdown',e.message);}
+    if(restartRequested){
+      try{
+        process.env.REEL_DATA_DIR=dataDirectory;
+        const args=process.argv.slice(1);
+        // The development launcher prepares updated Rust binaries after their handles close.
+        if(!app.isPackaged&&!args.includes('--mumedia-shortcut'))args.push('--mumedia-shortcut');
+        app.relaunch({args});
+      }catch(e){dialog.showErrorBox('Restart failed',e.message);}
+    }
+    app.quit();
+  });
 });

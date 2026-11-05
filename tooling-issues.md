@@ -40,3 +40,12 @@ Editor problems, desired workflows, workarounds, and external reports. Keep thes
 - **Approach:** A JavaScript color-science library could provide and refine the API first, with inclusion in a standard as the longer-term goal. Whether it belongs in ECMAScript or the web platform remains open.
 - **Desired capabilities:** Explicit color spaces, accurate conversions between common representations, high-precision values, and explicit gamut mapping and clipping. Support the last-user-edited-source workflow in T003 without cumulative conversion drift.
 - **Scope:** A language/platform tooling idea; no upstream report has been filed.
+
+## T006 — Native inset shadows for SVG shapes
+
+- **Recorded:** 2026-11-04
+- **Status:** Feature proposal; needs investigation.
+- **Motivation:** Styling the SVG volume meter raised the need for a straightforward inset-shadow effect.
+- **Desired behavior:** Apply an inner shadow directly to SVG paths and shapes, following their actual geometry, with controls for offset, blur, spread, color, and opacity. Prefer a concise built-in operation over manually assembling a filter chain for each effect.
+- **Investigate:** Existing SVG/CSS capabilities, reusable filter approaches, and relevant standards proposals or upstream feature requests. Distinguish an effect achievable through filter composition from convenient native syntax.
+- **Scope:** Tooling/web-platform proposal only; no application changes or upstream report yet.

@@ -76,18 +76,25 @@ function createPlayPauseIcon(button){
   const holdTimeline=anime.createTimeline({autoplay:false});
   holdTimeline.add(progress,{hold:[0,1],duration:PLAY_PAUSE_HOLD.duration*PLAY_PAUSE_TIME_SCALE,ease:PLAY_PAUSE_HOLD.ease},0);
   holdTimeline.seek(0,true);
+  function runDirection(motion,forward){
+    // Anime 4.5 can retain a late frame's unbounded internal time after completion.
+    // Reversing that time schedules the animation in the future. Seek its public,
+    // bounded position first, preserving the visible shape and interruption point.
+    motion.pause().seek(motion.currentTime,true);
+    if(forward)motion.play();else motion.reverse();
+  }
   let playing=false,heldPointer=null,holdTarget=false,suppressContextMenu=false;
   function snapHold(){
     const end=holdTimeline.reversed?!holdTarget:holdTarget;
     holdTimeline.pause().seek(end?holdTimeline.duration:0,true);
   }
   function setHold(next,animate=true){
+    animate=animate&&!document.hidden;
     button.dataset.pauseHeld=String(next);
     if(next===holdTarget){if(!animate)snapHold();return;}
     holdTarget=next;
     if(!animate||reducedMotion?.matches)snapHold();
-    else if(next)holdTimeline.play();
-    else holdTimeline.reverse();
+    else runDirection(holdTimeline,next);
   }
   function releaseHold(animate=true){
     const pointer=heldPointer;heldPointer=null;
@@ -123,7 +130,12 @@ function createPlayPauseIcon(button){
     else releaseHold();
   }
   function blur(){releaseHold();}
-  function visibility(){if(document.hidden)releaseHold();}
+  function visibility(){
+    // Hidden Electron documents can suspend frames while playback IPC continues.
+    // Settle before hiding and again on return so no stale morph waits for RAF.
+    releaseHold(false);
+    snap();
+  }
   function contextMenu(event){
     if(event.composedPath().includes(button)||suppressContextMenu){
       event.preventDefault();
@@ -145,14 +157,14 @@ function createPlayPauseIcon(button){
   }
   function setPlaying(next,{animate=true}={}){
     next=!!next;
+    animate=animate&&!document.hidden;
     button.dataset.playbackState=next?'playing':'paused';
     button.setAttribute('aria-label',next?'Pause':'Play');
     if(!next)releaseHold(animate);
     if(next===playing){if(!animate)snap();return;}
     playing=next;
     if(!animate||reducedMotion?.matches)snap();
-    else if(playing)timeline.play();
-    else timeline.reverse();
+    else runDirection(timeline,playing);
   }
   function motionChanged(){if(reducedMotion.matches){snap();snapHold();}}
   reducedMotion?.addEventListener('change',motionChanged);

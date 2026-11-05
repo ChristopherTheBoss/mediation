@@ -4,19 +4,39 @@ const fs=require('node:fs');
 const path=require('node:path');
 const {JSDOM}=require('jsdom');
 
-function fixture(t,{reduced=false,timeScale=1}={}){
+function fixture(t,{reduced=false,timeScale=1,frameLoop=false}={}){
   const dom=new JSDOM(fs.readFileSync(path.join(__dirname,'../src/index.html'),'utf8'),{runScripts:'outside-only',pretendToBeVisual:true});
   const {window}=dom,button=window.document.getElementById('play');
   const listeners=new Set();
   const preference={matches:reduced,addEventListener:(_event,fn)=>listeners.add(fn),removeEventListener:(_event,fn)=>listeners.delete(fn)};
   window.matchMedia=()=>preference;
+  let clock=10000,frameId=0;
+  const frames=new Map();
+  if(frameLoop){
+    window.Date.now=()=>clock;
+    window.requestAnimationFrame=callback=>{frames.set(++frameId,callback);return frameId;};
+    window.cancelAnimationFrame=id=>frames.delete(id);
+  }
   window.eval(fs.readFileSync(path.join(__dirname,'../node_modules/animejs/dist/bundles/anime.umd.min.js'),'utf8'));
   // Use the real animation engine, but advance its timeline deterministically.
-  window.anime.engine.useDefaultMainLoop=false;
+  window.anime.engine.useDefaultMainLoop=frameLoop;
   window.eval(fs.readFileSync(path.join(__dirname,'../src/play-pause.js'),'utf8').replace('const PLAY_PAUSE_TIME_SCALE=1;','const PLAY_PAUSE_TIME_SCALE='+timeScale+';'));
   const icon=window.createPlayPauseIcon(button);
   t.after(()=>{icon.destroy();window.close();});
   return {icon,button,window,
+    stall(milliseconds){clock+=milliseconds;},
+    advance(milliseconds){
+      for(let elapsed=0;elapsed<milliseconds;elapsed+=16){
+        clock+=16;
+        if(window.document.hidden)continue; // Chromium suspends hidden documents' frames.
+        const callbacks=[...frames.values()];frames.clear();
+        for(const callback of callbacks)callback(clock);
+      }
+    },
+    visibility(hidden,{notify=true}={}){
+      Object.defineProperty(window.document,'hidden',{configurable:true,value:hidden});
+      if(notify)window.document.dispatchEvent(new window.Event('visibilitychange'));
+    },
     pointer(target,type,options={}){
       const event=new window.Event(type,{bubbles:true,cancelable:true});
       Object.assign(event,{pointerId:7,button:2,buttons:2,...options});target.dispatchEvent(event);return event;
@@ -157,6 +177,99 @@ test('reduced motion snaps to the correct icon in either direction and during an
   assert.deepEqual(f.paths(),play);assert.equal(tl.paused,true);
   f.icon.setPlaying(true,{animate:false});
   assert.deepEqual(f.paths(),pause);
+});
+
+test('frame loop revives completed icons after idle, hold gestures and visibility changes',t=>{
+  const f=fixture(t,{frameLoop:true}),tl=f.icon.timeline,play=f.paths();
+  f.icon.setPlaying(true);f.advance(1000);
+  const pause=f.paths();
+  assert.notDeepEqual(pause,play);
+  assert.equal(tl.completed,true);
+  assert.equal(tl.cancelled,true,'the engine removes completed timelines');
+  for(let cycle=0;cycle<4;cycle++){
+    f.pointer(f.button,'pointerdown');f.advance(400);
+    assert.ok(f.paths().every(d=>d.includes(' Q')));
+    f.pointer(f.window,'pointerup',{buttons:0});f.advance(400);
+    assert.deepEqual(f.paths(),pause);
+    f.advance(10000);
+    Object.defineProperty(f.window.document,'hidden',{configurable:true,value:true});
+    f.window.document.dispatchEvent(new f.window.Event('visibilitychange'));
+    f.icon.setPlaying(false);f.advance(1000);
+    Object.defineProperty(f.window.document,'hidden',{configurable:true,value:false});
+    f.window.document.dispatchEvent(new f.window.Event('visibilitychange'));
+    f.advance(1000);
+    assert.deepEqual(f.paths(),play,'paused state finishes at the triangle');
+    f.icon.setPlaying(true);f.advance(1000);
+    assert.deepEqual(f.paths(),pause,'playing state finishes at the bars');
+  }
+});
+
+test('hidden playback updates settle without frames and returning visible permits new animations',t=>{
+  const f=fixture(t,{frameLoop:true}),tl=f.icon.timeline,play=f.paths();
+  f.icon.setPlaying(true);f.advance(1000);
+  const pause=f.paths();
+  f.visibility(true);
+  f.icon.setPlaying(false);
+  assert.deepEqual(f.paths(),play,'hidden pause must not depend on suspended frames');
+  assert.equal(tl.paused,true);
+  f.icon.setPlaying(true);
+  assert.deepEqual(f.paths(),pause,'hidden resume must update the SVG immediately');
+  assert.equal(tl.paused,true);
+  f.advance(10000);f.visibility(false);
+  f.icon.setPlaying(false);f.advance(160);
+  assert.notDeepEqual(f.paths(),pause,'visible reversal animates again');
+  assert.notDeepEqual(f.paths(),play,'the existing morph is retained');
+  f.advance(1000);assert.deepEqual(f.paths(),play);
+});
+
+test('a late completion frame cannot turn reversal into a future start time',t=>{
+  const f=fixture(t,{frameLoop:true}),tl=f.icon.timeline,play=f.paths();
+  f.icon.setPlaying(true);f.advance(100);
+  f.stall(120000);f.advance(32);
+  const pause=f.paths();
+  assert.notDeepEqual(pause,play);
+  assert.equal(tl.currentTime,tl.duration);
+  f.icon.setPlaying(false);
+  assert.deepEqual(f.paths(),pause,'reversal starts at the displayed pause shape');
+  f.advance(1000);
+  assert.deepEqual(f.paths(),play,'reversal finishes in 420 ms, rather than waiting out the stalled clock');
+  f.icon.setPlaying(true);f.advance(1000);
+  assert.deepEqual(f.paths(),pause,'both directions remain reusable after the stall');
+  f.icon.setPlaying(false);f.advance(100);f.stall(120000);f.advance(32);
+  assert.deepEqual(f.paths(),play);
+  f.icon.setPlaying(true);f.advance(1000);
+  assert.deepEqual(f.paths(),pause,'late completion in reverse also permits the next forward motion');
+});
+
+test('a late smile completion frame does not strand the held pose after release',t=>{
+  const f=fixture(t,{frameLoop:true});
+  f.icon.setPlaying(true,{animate:false});const pause=f.paths();
+  f.pointer(f.button,'pointerdown');f.advance(100);f.stall(120000);f.advance(32);
+  assert.ok(f.paths().every(d=>d.includes(' Q')));
+  f.pointer(f.window,'pointerup',{buttons:0});f.advance(1000);
+  assert.deepEqual(f.paths(),pause);
+  assert.ok([...f.button.querySelectorAll('.play-icon path')].every(p=>!p.hasAttribute('transform')));
+});
+
+test('visibility changes settle an interrupted morph and release held decoration without frames',t=>{
+  const f=fixture(t,{frameLoop:true}),tl=f.icon.timeline,play=f.paths();
+  f.icon.setPlaying(true,{animate:false});const pause=f.paths();
+  f.icon.setPlaying(false);f.advance(120);
+  f.visibility(true);
+  assert.deepEqual(f.paths(),play);
+  assert.equal(tl.paused,true);
+  f.icon.setPlaying(true);f.visibility(false);
+  f.pointer(f.button,'pointerdown');f.advance(120);
+  assert.ok(f.paths().every(d=>d.includes(' Q')));
+  f.visibility(true);
+  assert.deepEqual(f.paths(),pause,'the smile and eye offsets are removed synchronously');
+  assert.equal(f.icon.holdTimeline.paused,true);
+  f.visibility(false);
+  // Also cover a state update arriving before the visibility notification.
+  f.icon.setPlaying(false);f.visibility(true,{notify:false});
+  f.icon.setPlaying(false);
+  assert.deepEqual(f.paths(),play,'a repeated hidden state repairs a queued reversal');
+  f.visibility(false);
 });
 
 test('right hold only decorates a playing pause icon and restores it on release elsewhere',t=>{

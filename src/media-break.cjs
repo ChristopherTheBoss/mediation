@@ -1,11 +1,11 @@
 const path=require('node:path');
 const DEFAULT_MEDIA_BREAK_MS=3000;
-const MAX_MEDIA_BREAK_MS=120000;
+const MAX_MEDIA_BREAK_MS=60000;
 function mediaBreakDuration(settings){
   const value=settings.music_media_break_ms;
   if(value===undefined)return DEFAULT_MEDIA_BREAK_MS;
   const number=Number(value);
-  return Number.isInteger(number)&&number>=0&&number<=MAX_MEDIA_BREAK_MS?number:DEFAULT_MEDIA_BREAK_MS;
+  return Number.isInteger(number)&&number>=0?Math.min(number,MAX_MEDIA_BREAK_MS):DEFAULT_MEDIA_BREAK_MS;
 }
 function releaseKey(item){
   const text=value=>String(value||'').normalize('NFKC').trim().replace(/\s+/g,' ').toLowerCase();

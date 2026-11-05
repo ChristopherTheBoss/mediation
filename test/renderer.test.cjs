@@ -5,6 +5,11 @@ const fs=require('node:fs');
 const path=require('node:path');
 const {JSDOM}=require('jsdom');
 function loadRenderer(window){
+  window.eval(fs.readFileSync(path.join(__dirname,'../src/media-seek.js'),'utf8'));
+  window.eval(fs.readFileSync(path.join(__dirname,'../src/waveform-seek.js'),'utf8'));
+  window.eval(fs.readFileSync(path.join(__dirname,'../src/tag-artwork.js'),'utf8'));
+  window.eval(fs.readFileSync(path.join(__dirname,'../src/tag-editor.js'),'utf8'));
+  window.eval(fs.readFileSync(path.join(__dirname,'../src/batch-tag-editor.js'),'utf8'));
   window.eval(fs.readFileSync(path.join(__dirname,'../node_modules/animejs/dist/bundles/anime.umd.min.js'),'utf8'));
   window.anime.engine.useDefaultMainLoop=false;
   window.eval(fs.readFileSync(path.join(__dirname,'../src/play-pause.js'),'utf8'));
@@ -16,6 +21,17 @@ function loadRenderer(window){
   window.eval(fs.readFileSync(path.join(__dirname,'../src/renderer.js'),'utf8'));
   return icon;
 }
+
+test('untracked music initiates batch review without writes, and Music settings reopen all files',async t=>{
+  const dom=new JSDOM(fs.readFileSync(path.join(__dirname,'../src/index.html'),'utf8'),{runScripts:'outside-only',pretendToBeVisual:true,url:'https://mumedia.local/'});t.after(()=>dom.window.close());
+  const {window:w}=dom,doc=w.document;
+  for(const dialog of doc.querySelectorAll('dialog')){dialog.showModal=()=>dialog.setAttribute('open','');dialog.close=()=>{dialog.removeAttribute('open');dialog.dispatchEvent(new w.Event('close'));};}
+  const data={items:[{id:'a',kind:'music',title:'Review me',format:'FLAC',folder:'Music',path:'C:\\Music\\a.flac',bytes:100,tags:{title:'Review me'},tagging:{status:'untracked',engineVersion:'0.2.0'}},{id:'b',kind:'music',title:'Already processed',format:'FLAC',folder:'Music',path:'C:\\Music\\b.flac',bytes:100,tags:{title:'Already processed'},tagging:{status:'current',engineVersion:'0.2.0'}}],folders:['C:\\Music'],favorites:[],positions:{},queue:[],index:-1};
+  let writes=0;w.reel={library:async()=>data,subscribe:()=>{},saveTags:async()=>{writes++;return data;}};loadRenderer(w);
+  await new Promise(resolve=>setTimeout(resolve,400));assert.equal(doc.querySelector('#batch-tags').open,true);assert.equal(doc.querySelectorAll('.batch-tag-file').length,1);assert.equal(writes,0);
+  doc.querySelector('#batch-tags-close').click();doc.querySelector('#settings-open').click();doc.querySelector('#settings-music-link').click();assert.match(doc.querySelector('#music-tag-review-status').textContent,/1 music files/);
+  doc.querySelector('#music-batch-tags').click();assert.equal(doc.querySelector('#settings-panel').open,false);assert.equal(doc.querySelector('#batch-tags').open,true);assert.equal(doc.querySelectorAll('.batch-tag-file').length,2);assert.equal(writes,0);
+});
 
 test('renderer imports a library, searches, favorites, starts queue and updates playback controls',async()=>{
   const dom=new JSDOM(fs.readFileSync(path.join(__dirname,'../src/index.html'),'utf8'),{runScripts:'outside-only',pretendToBeVisual:true,url:'https://reel.local/'});
@@ -64,6 +80,18 @@ test('renderer imports a library, searches, favorites, starts queue and updates 
   const designer=document.querySelector('#developer-designer-open');
   assert.equal(designer.closest('section').id,'settings-developer');assert.equal(designer.textContent,'Animation Designer');
   designer.click();await flush();assert.equal(designerOpened,true);
+  let refreshes=0,restarts=0;
+  window.reel.refreshInterface=async()=>{refreshes++;};
+  window.reel.restartApplication=async()=>{restarts++;};
+  const refresh=document.querySelector('#developer-refresh');
+  refresh.click();await flush();assert.equal(refreshes,1);assert.equal(restarts,0);
+  const right=new window.MouseEvent('contextmenu',{bubbles:true,cancelable:true,button:2});
+  refresh.dispatchEvent(right);await flush();assert.equal(right.defaultPrevented,false);assert.equal(restarts,0);
+  const ctrlRight=new window.MouseEvent('contextmenu',{bubbles:true,cancelable:true,button:2,ctrlKey:true});
+  refresh.dispatchEvent(ctrlRight);assert.equal(ctrlRight.defaultPrevented,true);assert.equal(refresh.disabled,true);
+  await flush();assert.equal(restarts,1);assert.equal(refreshes,1);assert.equal(refresh.disabled,false);
+  refresh.dispatchEvent(new window.MouseEvent('click',{bubbles:true,button:0,ctrlKey:true}));
+  await flush();assert.equal(refreshes,2);assert.equal(restarts,1,'Ctrl + left-click still only refreshes');
   dom.window.close();
 });
 
@@ -115,6 +143,23 @@ async function albumFixture(t,items,{font,magicAction}={}){
   return {window,document,listeners,played,flush};
 }
 
+test('the volume cone fills completely at maximum and its circular knob grows with live volume changes',async t=>{
+  const f=await albumFixture(t,[song('one','First')]),{window,document,listeners}=f;
+  const input=document.querySelector('#volume-control'),track=document.querySelector('#volume-meter-track'),fill=document.querySelector('#volume-meter-fill'),knob=document.querySelector('#volume-meter-knob'),calls=[];
+  window.reel.control=async(...args)=>{calls.push(args);return {};};
+  const set=value=>{input.value=String(value);input.dispatchEvent(new window.Event('input',{bubbles:true}));};
+  const radius=()=>Number(knob.getAttribute('r'));
+  assert.equal(fill.getAttribute('d'),track.getAttribute('d'),'100% must use the exact complete track shape');
+  assert.match(track.getAttribute('d'),/^M 0 /,'the cone starts at the left edge of the SVG');
+  set(20);const quietRadius=radius();set(80);assert.ok(radius()>quietRadius);assert.ok(radius()>0);assert.equal(knob.tagName,'circle');
+  set(0);assert.equal(fill.getAttribute('d'),'');assert.ok(radius()>0,'mute retains a small visible handle');assert.equal(Number(knob.getAttribute('cx')),0);
+  set(100);assert.equal(fill.getAttribute('d'),track.getAttribute('d'));assert.deepEqual(calls,[['volume',20],['volume',80],['volume',0],['volume',100]]);
+  assert.equal(Number(knob.getAttribute('cx'))+radius(),100,'the full-volume cap reaches the SVG’s right edge');
+  const state={current:'one',queue:['one'],index:0,paused:false,idle:false,position:1,duration:90,volume:35};listeners.playback(state);assert.equal(input.value,'35');const engineFill=fill.getAttribute('d');
+  input.focus();set(70);const draggingFill=fill.getAttribute('d');listeners.playback({...state,volume:10});assert.equal(input.value,'70');assert.equal(fill.getAttribute('d'),draggingFill);
+  input.blur();listeners.playback(state);assert.equal(input.value,'35');assert.equal(fill.getAttribute('d'),engineFill);assert.equal(fill.getAttribute('d').includes('NaN'),false);
+});
+
 test('Space toggles playback from focused buttons and Settings, while text editing stays untouched',async t=>{
   const f=await albumFixture(t,[song('one','First')]);let toggles=0;
   f.window.reel.control=async action=>{assert.equal(action,'pause');toggles++;return {};};
@@ -164,7 +209,7 @@ test('a failed sRGB preference save restores the checkbox and reports the error'
 
 test('Music side/disc delay saves seconds as milliseconds and restores the last value on failure',async t=>{
   const f=await albumFixture(t,[]),input=f.document.getElementById('music-media-break'),saved=[];
-  assert.equal(input.closest('section').id,'settings-music');assert.equal(input.value,'3');
+  assert.equal(input.closest('section').id,'settings-music');assert.equal(input.value,'3');assert.equal(input.max,'60');
   f.window.reel.setMediaBreak=async value=>{saved.push(value);return {musicMediaBreakMs:value};};
   input.value='4.5';input.dispatchEvent(new f.window.Event('change'));assert.equal(input.disabled,true);await f.flush();
   assert.deepEqual(saved,[4500]);assert.equal(input.value,'4.5');assert.equal(input.disabled,false);
@@ -172,8 +217,8 @@ test('Music side/disc delay saves seconds as milliseconds and restores the last 
   f.window.reel.setMediaBreak=async()=>{throw new Error('Save failed');};
   input.value='7';input.dispatchEvent(new f.window.Event('change'));await f.flush();assert.equal(input.value,'0');assert.equal(input.disabled,false);
   assert.match(f.document.getElementById('notice').textContent,/Save failed/);
-  input.value='121';input.dispatchEvent(new f.window.Event('change'));await f.flush();assert.equal(input.value,'0');
-  assert.match(f.document.getElementById('notice').textContent,/between 0 and 120/);
+  input.value='61';input.dispatchEvent(new f.window.Event('change'));await f.flush();assert.equal(input.value,'0');
+  assert.match(f.document.getElementById('notice').textContent,/between 0 and 60/);
 });
 
 test('Play during a side/disc pause skips the wait instead of restarting the ended track',async t=>{
@@ -376,7 +421,7 @@ test('playhead snaps and cancels old animation on pause, rewind, track switch an
   f.tick({current:'b',position:0,duration:6,queue:['b']});assert.equal(Number(f.input.value),0);assert.equal(Number(f.input.max),6);
   f.tick({current:'b',position:.1,duration:8,queue:['b']});assert.equal(Number(f.input.value),.1);assert.equal(Number(f.input.max),8);
 });
-test('scrubbing is never overwritten and normal animation resumes even while the range retains focus',async t=>{
+test('scrubbing is never overwritten and normal animation resumes even while media-seek retains focus',async t=>{
   const f=await progressFixture(t);f.tick();f.input.focus();
   f.input.dispatchEvent(new f.window.Event('pointerdown'));f.input.value=2;f.input.dispatchEvent(new f.window.Event('input'));
   f.advance(200);f.tick({position:1.2});f.advance(100);assert.equal(Number(f.input.value),2);assert.equal(f.frames.size,0);
@@ -384,6 +429,15 @@ test('scrubbing is never overwritten and normal animation resumes even while the
   f.tick({position:2});assert.equal(Number(f.input.value),2);
   f.advance(200);f.tick({position:2.2});f.advance(100);assert.ok(Math.abs(Number(f.input.value)-2.1)<1e-8);
   assert.equal(f.window.document.activeElement,f.input);
+});
+
+test('switching media during a captured drag cancels the old seek instead of seeking the new track',async t=>{
+  const f=await progressFixture(t);f.tick();
+  f.input.shadowRoot.querySelector('.rail').getBoundingClientRect=()=>({left:0,width:100});
+  const pointer=type=>{const event=new f.window.MouseEvent(type,{button:0,clientX:70,bubbles:true,cancelable:true});Object.defineProperty(event,'pointerId',{value:1});return event;};
+  f.input.dispatchEvent(pointer('pointerdown'));assert.ok(Number(f.input.value)>2);
+  f.tick({current:'b',position:0,duration:6,queue:['b']});assert.equal(Number(f.input.value),0);
+  f.window.dispatchEvent(pointer('pointerup'));assert.deepEqual(f.calls,[]);
 });
 
 test('album covers are shared across tracks and playback ticks, and a late result cannot replace idle artwork',async t=>{
@@ -463,7 +517,7 @@ test('album covers play only without active playback and right-click opens track
 
 
 test('right-button hold opens a dismissible menu without opening tracks on release',async t=>{
-  const f=await albumFixture(t,[song('one','First',{album:'Alpha'})]);
+  const f=await albumFixture(t,[song('one','First',{album:'Alpha',albumArtist:'A'}),song('two','Second',{album:'Alpha',albumArtist:'A'}),song('other','Other album',{album:'Beta'}),song('different','Different release',{album:'Alpha',albumArtist:'Different artist'})]);
   const {window,document,listeners}=f;
   let hold=null;const set=window.setTimeout.bind(window),clear=window.clearTimeout.bind(window);
   window.setTimeout=(fn,ms,...args)=>ms===300?(hold=fn,-1):set(fn,ms,...args);
@@ -494,6 +548,54 @@ test('right-button hold opens a dismissible menu without opening tracks on relea
   document.querySelector('#albums-back').click();
   cover().dispatchEvent(new window.KeyboardEvent('keydown',{key:'F10',shiftKey:true,bubbles:true,cancelable:true}));
   assert.ok(document.querySelector('[role="menu"]'),'keyboard can open the actions');
+  document.querySelector('[role="menu"]').dispatchEvent(new window.KeyboardEvent('keydown',{key:'Escape',bubbles:true}));
+  listeners.library({musicSaveUndoPatch:true});
+  const search=document.querySelector('#search');search.value='First';search.dispatchEvent(new window.Event('input'));assert.equal(document.querySelectorAll('.album-track').length,1);
+  const batch=document.querySelector('#batch-tags');batch.showModal=()=>batch.setAttribute('open','');
+  cover().dispatchEvent(new window.KeyboardEvent('keydown',{key:'F10',shiftKey:true,bubbles:true,cancelable:true}));
+  [...document.querySelectorAll('[role="menuitem"]')].find(button=>button.textContent==='Edit album tags').click();
+  assert.equal(batch.open,true);assert.equal(document.querySelector('[role="menu"]'),null);assert.equal(f.played.length,0);
+  assert.deepEqual([...batch.querySelectorAll('.batch-tag-file')].map(row=>row.dataset.mediaId).sort(),['one','two'],'album editing includes filtered-out tracks and excludes other albums/artists');
+  assert.ok([...batch.querySelectorAll('.batch-tag-file input')].every(input=>input.checked));assert.ok([...batch.querySelectorAll('#batch-tags-fields select')].every(select=>select.value==='keep'));
+  assert.equal(document.querySelector('#batch-tags-undo').checked,true);
+});
+
+test('the opening right-button gesture can move onto a menu action and release to activate it once',async t=>{
+  const f=await albumFixture(t,[song('one','First',{album:'Alpha'})]),{window,document}=f;
+  let hold;const set=window.setTimeout.bind(window);window.setTimeout=(fn,ms,...args)=>ms===300?(hold=fn,-1):set(fn,ms,...args);
+  const pointer=(target,type,button=2,id=7)=>{const event=new window.MouseEvent(type,{button,buttons:type==='pointerup'?0:2,bubbles:true,cancelable:true,clientX:160,clientY:190});Object.defineProperty(event,'pointerId',{value:id});target.dispatchEvent(event);return event;};
+  pointer(document.querySelector('.album-open'),'pointerdown');hold();
+  const action=[...document.querySelectorAll('[role="menuitem"]')].find(button=>button.textContent==='Edit album tags');
+  const batch=document.querySelector('#batch-tags');let opens=0;batch.showModal=()=>{opens++;batch.setAttribute('open','');};
+  const moved=new window.MouseEvent('pointermove',{bubbles:true,buttons:2,clientX:220,clientY:240});Object.defineProperty(moved,'pointerId',{value:7});action.dispatchEvent(moved);
+  pointer(action,'pointerup',2,8);assert.equal(batch.open,false,'a different pointer cannot finish the gesture');
+  pointer(action,'pointerup',0);assert.equal(batch.open,false,'left release does not activate the right-button gesture');
+  const released=pointer(action,'pointerup');assert.equal(released.defaultPrevented,true);assert.equal(batch.open,true);assert.equal(opens,1);assert.equal(document.querySelector('[role="menu"]'),null);assert.equal(f.played.length,0);
+  pointer(document,'pointerup');assert.equal(opens,1,'a repeated release cannot activate again');
+});
+
+test('release hit-testing works when pointer capture keeps the release target on the album',async t=>{
+  const f=await albumFixture(t,[song('one','First',{album:'Alpha'})]),{window,document}=f;
+  let hold;const set=window.setTimeout.bind(window);window.setTimeout=(fn,ms,...args)=>ms===300?(hold=fn,-1):set(fn,ms,...args);
+  const cover=document.querySelector('.album-open');cover.dispatchEvent(new window.MouseEvent('pointerdown',{button:2,bubbles:true,clientX:100,clientY:100}));hold();
+  const action=[...document.querySelectorAll('[role="menuitem"]')].find(button=>button.textContent==='Open track list'),child=document.createElement('span');action.append(child);
+  document.elementFromPoint=(x,y)=>{assert.equal(x,140);assert.equal(y,150);return child;};
+  cover.dispatchEvent(new window.MouseEvent('pointerup',{button:2,bubbles:true,cancelable:true,clientX:140,clientY:150}));
+  assert.equal(document.querySelector('#grid').classList.contains('album-overview'),false);assert.equal(document.querySelector('[role="menu"]'),null);assert.equal(f.played.length,0);
+});
+
+test('disabled actions, releases outside the menu, and dismissed gestures never activate an action',async t=>{
+  const f=await albumFixture(t,[song('one','First',{album:'Alpha'})]),{window,document,listeners}=f;
+  let hold;const set=window.setTimeout.bind(window);window.setTimeout=(fn,ms,...args)=>ms===300?(hold=fn,-1):set(fn,ms,...args);
+  const cover=()=>document.querySelector('.album-open'),down=()=>{cover().dispatchEvent(new window.MouseEvent('pointerdown',{button:2,bubbles:true}));hold();};
+  listeners.playback({current:'one',queue:['one'],index:0,paused:false,idle:false,position:1,duration:90,volume:70});down();
+  const play=[...document.querySelectorAll('[role="menuitem"]')].find(button=>button.textContent==='Play album');assert.equal(play.disabled,true);
+  document.elementFromPoint=()=>play;play.dispatchEvent(new window.MouseEvent('pointerup',{button:2,bubbles:true}));assert.equal(f.played.length,0);assert.ok(document.querySelector('[role="menu"]'));
+  down();document.elementFromPoint=()=>document.body;document.dispatchEvent(new window.MouseEvent('pointerup',{button:2,bubbles:true}));assert.ok(document.querySelector('#grid').classList.contains('album-overview'));
+  let open=document.querySelector('[role="menuitem"]');document.elementFromPoint=()=>open;open.dispatchEvent(new window.MouseEvent('pointerup',{button:2,bubbles:true}));assert.ok(document.querySelector('#grid').classList.contains('album-overview'),'a later right release cannot reuse an ended gesture');
+  down();document.querySelector('[role="menu"]').dispatchEvent(new window.KeyboardEvent('keydown',{key:'Escape',bubbles:true}));
+  cover().dispatchEvent(new window.KeyboardEvent('keydown',{key:'F10',shiftKey:true,bubbles:true,cancelable:true}));open=document.querySelector('[role="menuitem"]');document.elementFromPoint=()=>open;open.dispatchEvent(new window.MouseEvent('pointerup',{button:2,bubbles:true}));
+  assert.ok(document.querySelector('#grid').classList.contains('album-overview'),'a dismissed gesture cannot activate a replacement menu');assert.equal(f.played.length,0);
 });
 
 
@@ -543,6 +645,42 @@ test('pause/play preserves loaded grid covers and library rerenders reuse the de
   assert.equal(reads,2,'each album was read once');
 });
 
+
+test('folder notifications refresh cover caches while keeping existing images visible until replacements load',async t=>{
+  const f=await albumFixture(t,[song('a','First',{album:'Alpha'})]);const {window,document,listeners}=f;
+  let reads=0;window.reel.artwork=async()=>({url:'mumedia-art://cover/'+((++reads===1?'a':'b').repeat(64))});
+  const created=[],src=Object.getOwnPropertyDescriptor(window.HTMLImageElement.prototype,'src');
+  Object.defineProperty(window.HTMLImageElement.prototype,'src',{...src,set(value){src.set.call(this,value);created.push(this);}});
+  document.querySelector('.nav[data-view="music"]').click();await f.flush();created.splice(0).forEach(image=>image.onload());
+  const state={current:'a',queue:['a'],index:0,paused:false,idle:false,position:10,duration:90,volume:70};
+  listeners.playback(state);await f.flush();created.splice(0).forEach(image=>image.onload());
+  const cover=document.querySelector('.album-art img'),now=document.querySelector('#now-art img');
+  assert.equal(reads,1);listeners.library({artworkChanged:true});await f.flush();
+  assert.equal(document.querySelector('.album-art img'),cover);assert.equal(document.querySelector('#now-art img'),now);
+  assert.equal(reads,2,'one new artwork lookup is shared by the grid and player');
+  created.splice(0).forEach(image=>image.onload());assert.match(document.querySelector('.album-art img').src,/b{64}/);assert.match(document.querySelector('#now-art img').src,/b{64}/);
+  const newNow=document.querySelector('#now-art img');listeners.playback(state);assert.equal(document.querySelector('#now-art img'),newNow);assert.equal(f.played.length,0);
+});
+
+test('a removed playing file retains its now-playing metadata and cover without reappearing in the library',async t=>{
+  const track=song('a','Still playing',{album:'Alpha'}),f=await albumFixture(t,[track]);const {window,document,listeners}=f;
+  window.reel.artwork=async()=>({url:'mumedia-art://cover/'+('a'.repeat(64))});
+  const state={current:'a',queue:['a'],index:0,paused:false,idle:false,position:10,duration:90,volume:70};listeners.playback(state);await f.flush();
+  const image=document.createElement('img');image.src='mumedia-art://cover/'+('a'.repeat(64));document.querySelector('#now-art').replaceChildren(image);
+  listeners.library({items:[],artworkChanged:true});listeners.playback({...state,position:11});
+  assert.equal(document.querySelector('#now-title').textContent,'Still playing');assert.equal(document.querySelector('#now-art img'),image);
+  assert.equal(document.querySelector('#play').dataset.playbackState,'playing');assert.equal(document.querySelectorAll('.card,.album-group').length,0);assert.equal(f.played.length,0);
+});
+
+test('right-clicking a track opens its tag editor and its undo default is saved in Music settings',async t=>{
+  const track=song('a','First',{album:'Album'}),f=await albumFixture(t,[track]);const {window,document}=f;let reads=0,saved;
+  const dialog=document.querySelector('#tag-editor');dialog.showModal=()=>dialog.setAttribute('open','');dialog.close=()=>dialog.removeAttribute('open');
+  window.reel.readTags=async id=>{reads++;assert.equal(id,'a');return {tags:track.tags,sha256:'a'.repeat(64),writable:true,saveUndoPatch:true,undoPatches:[]};};
+  window.reel.setUndoPatchDefault=async enabled=>{saved=enabled;return {musicSaveUndoPatch:enabled};};
+  rightClick(window,document.querySelector('.album-open'));rightClick(window,document.querySelector('.track-play'));await f.flush();
+  assert.equal(reads,1);assert.equal(document.querySelector('#tag-editor').open,true);assert.equal(document.querySelector('#tag-editor-undo').checked,true);assert.equal(f.played.length,0);
+  document.querySelector('#tag-editor-close').click();document.querySelector('#music-save-undo-patch').click();await f.flush();assert.equal(saved,true);assert.equal(document.querySelector('#music-save-undo-patch').checked,true);
+});
 
 test('Developer font preference switches immediately, persists and restores without replacing the library',async t=>{
   const f=await albumFixture(t,[song('a','First')]);

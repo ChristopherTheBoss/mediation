@@ -67,6 +67,15 @@ pub fn media_item(file: &Path, metadata: &fs::Metadata) -> Option<Media> {
 }
 
 pub fn scan(folders: &[String]) -> ScanResult {
+    scan_cached(folders, &[])
+}
+
+// Automatic catch-up scans reuse unchanged tags; explicit Rescan still rereads them.
+pub fn scan_cached(folders: &[String], previous: &[Media]) -> ScanResult {
+    let cached: HashMap<_, _> = previous
+        .iter()
+        .map(|item| (paths::key(Path::new(&item.path)), item))
+        .collect();
     let mut result = ScanResult::default();
     let mut items = HashMap::new();
     let mut visited = HashSet::new();
@@ -114,7 +123,20 @@ pub fn scan(folders: &[String]) -> ScanResult {
             {
                 match entry.metadata() {
                     Ok(metadata) => {
-                        if let Some(item) = media_item(&file, &metadata) {
+                        let modified = metadata
+                            .modified()
+                            .ok()
+                            .and_then(|time| time.duration_since(UNIX_EPOCH).ok())
+                            .map(|time| time.as_secs_f64() * 1000.0);
+                        let known = cached.get(&paths::key(&file)).filter(|item| {
+                            item.bytes == metadata.len() as f64 && Some(item.modified) == modified
+                        });
+                        let item = if let Some(known) = known {
+                            Some((*known).clone())
+                        } else {
+                            read_item(&file, &metadata, &mut result)
+                        };
+                        if let Some(item) = item {
                             items.insert(item.id.clone(), item);
                         }
                     }
@@ -128,6 +150,133 @@ pub fn scan(folders: &[String]) -> ScanResult {
         .items
         .sort_by_cached_key(|item| item.title.to_lowercase());
     result
+}
+
+fn read_item(file: &Path, metadata: &fs::Metadata, result: &mut ScanResult) -> Option<Media> {
+    // An exclusively locked file is often being copied/tagged. Keep its old record
+    // until a retry can read it instead of replacing good tags with a fallback.
+    match fs::File::open(file) {
+        Ok(_) => media_item(file, metadata),
+        Err(error) => {
+            warn(result, file, &error);
+            None
+        }
+    }
+}
+
+pub struct Changes {
+    pub result: ScanResult,
+    pub scopes: Vec<String>,
+    pub artwork_changed: bool,
+}
+
+pub fn scan_changed(folders: &[String], changed: &[String], previous: &[Media]) -> Changes {
+    let mut scopes: Vec<String> = changed
+        .iter()
+        .map(|path| paths::display(&paths::absolute(Path::new(path))))
+        .filter(|path| folders.iter().any(|root| paths::contains(root, path)))
+        .collect();
+    scopes.sort_by_key(|path| {
+        (
+            Path::new(path).components().count(),
+            paths::key(Path::new(path)),
+        )
+    });
+    let mut selected: Vec<String> = Vec::new();
+    for scope in scopes {
+        if !selected
+            .iter()
+            .any(|parent| paths::contains(parent, &scope))
+        {
+            selected.push(scope);
+        }
+    }
+    let mut result = ScanResult::default();
+    let mut scopes = Vec::new();
+    let mut artwork_changed = false;
+    for scope in selected {
+        let file = Path::new(&scope);
+        let extension = file
+            .extension()
+            .and_then(|value| value.to_str())
+            .unwrap_or("")
+            .to_ascii_lowercase();
+        let image = matches!(extension.as_str(), "jpg" | "jpeg" | "png" | "webp" | "bmp");
+        result.unreadable.extend(
+            folders
+                .iter()
+                .filter(|root| paths::contains(&scope, root) && !Path::new(root).is_dir())
+                .cloned(),
+        );
+        let offline = folders
+            .iter()
+            .find(|root| paths::contains(root, &scope) && !Path::new(root).is_dir());
+        if let Some(root) = offline {
+            result.unreadable.push(root.clone());
+            scopes.push(scope);
+            continue;
+        }
+        // Match the full scanner's symlink policy, including changed descendants.
+        let mut ancestor = Some(file);
+        let mut linked = false;
+        while let Some(path) = ancestor {
+            if folders
+                .iter()
+                .any(|root| paths::key(Path::new(root)) == paths::key(path))
+            {
+                break;
+            }
+            if fs::symlink_metadata(path).is_ok_and(|metadata| metadata.file_type().is_symlink()) {
+                linked = true;
+                break;
+            }
+            ancestor = path.parent();
+        }
+        if linked {
+            scopes.push(scope);
+            artwork_changed = true;
+            continue;
+        }
+        match fs::metadata(file) {
+            Ok(metadata) if metadata.is_dir() => {
+                let scan = scan_cached(std::slice::from_ref(&scope), previous);
+                result.items.extend(scan.items);
+                result.unreadable.extend(scan.unreadable);
+                result.warnings.extend(scan.warnings);
+                scopes.push(scope);
+                artwork_changed = true;
+            }
+            Ok(metadata) if metadata.is_file() && kind(&extension).is_some() => {
+                if let Some(item) = read_item(file, &metadata, &mut result) {
+                    result.items.push(item);
+                    artwork_changed = true;
+                }
+                scopes.push(scope);
+            }
+            Ok(_) => {
+                artwork_changed |= image;
+            }
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
+                if previous
+                    .iter()
+                    .any(|item| paths::contains(&scope, &item.path))
+                {
+                    scopes.push(scope);
+                    artwork_changed = true;
+                }
+                artwork_changed |= image;
+            }
+            Err(error) => {
+                warn(&mut result, file, &error);
+                scopes.push(scope);
+            }
+        }
+    }
+    Changes {
+        result,
+        scopes,
+        artwork_changed,
+    }
 }
 
 fn warn(result: &mut ScanResult, path: &Path, error: &std::io::Error) {

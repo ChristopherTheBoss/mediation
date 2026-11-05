@@ -19,7 +19,8 @@ test('default delay is three seconds, zero disables it, and invalid settings fal
   assert.equal(mediaBreakDuration({}),3000);
   assert.equal(mediaBreakDuration({music_media_break_ms:'0'}),0);
   assert.equal(mediaBreakDuration({music_media_break_ms:'4500'}),4500);
-  for(const value of ['-1','NaN','120001','1.5'])assert.equal(mediaBreakDuration({music_media_break_ms:value}),3000);
+  assert.equal(mediaBreakDuration({music_media_break_ms:'120000'}),60000,'previously saved longer delays are capped');
+  for(const value of ['-1','NaN','1.5'])assert.equal(mediaBreakDuration({music_media_break_ms:value}),3000);
 });
 function fixture(){
   let timer=0;const callbacks=new Map(),calls=[],states=[],failures=[];

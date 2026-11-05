@@ -17,7 +17,7 @@
   <div class="app-controls" aria-label="App controls">
     <button id="settings-open" aria-label="Settings" aria-haspopup="dialog" aria-controls="settings-panel"><svg class="app-icon settings-icon" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" width="24" height="24" fill="none" stroke="#fffb" stroke-width="1" aria-hidden="true" focusable="false"><path d="M19.14,12.94c0.04-0.3,0.06-0.61,0.06-0.94c0-0.32-0.02-0.64-0.07-0.94l2.03-1.58c0.18-0.14,0.23-0.41,0.12-0.61 l-1.92-3.32c-0.12-0.22-0.37-0.29-0.59-0.22l-2.39,0.96c-0.5-0.38-1.03-0.7-1.62-0.94L14.4,2.81c-0.04-0.24-0.24-0.41-0.48-0.41 h-3.84c-0.24,0-0.43,0.17-0.47,0.41L9.25,5.35C8.66,5.59,8.12,5.92,7.63,6.29L5.24,5.33c-0.22-0.08-0.47,0-0.59,0.22L2.74,8.87 C2.62,9.08,2.66,9.34,2.86,9.48l2.03,1.58C4.84,11.36,4.8,11.69,4.8,12s0.02,0.64,0.07,0.94l-2.03,1.58 c-0.18,0.14-0.23,0.41-0.12,0.61l1.92,3.32c0.12,0.22,0.37,0.29,0.59,0.22l2.39-0.96c0.5,0.38,1.03,0.7,1.62,0.94l0.36,2.54 c0.05,0.24,0.24,0.41,0.48,0.41h3.84c0.24,0,0.44-0.17,0.47-0.41l0.36-2.54c0.59-0.24,1.13-0.56,1.62-0.94l2.39,0.96 c0.22,0.08,0.47,0,0.59-0.22l1.92-3.32c0.12-0.22,0.07-0.47-0.12-0.61L19.14,12.94z M12,15.6c-1.98,0-3.6-1.62-3.6-3.6 s1.62-3.6,3.6-3.6s3.6,1.62,3.6,3.6S13.98,15.6,12,15.6z"/></svg></button>
     <button id="developer-refresh" class="quiet"
-          title="Reload HTML, CSS, and interface scripts from disk" aria-label="Refresh app interface" hidden><span class="app-icon">↻</span></button>
+          title="Reload HTML, CSS, and interface scripts from disk. Ctrl + right-click to restart the app." aria-label="Refresh app interface" hidden><span class="app-icon">↻</span></button>
     <button id="developer-magic" aria-label="Unload signature" aria-pressed="true"><span class="app-icon" aria-hidden="true">🪄</span></button>
 
   </div>
@@ -135,7 +135,10 @@
         for="music-track-number-padding"><input type="checkbox" id="music-track-number-padding" checked><span>Pad track
           numbers with zeros<small>Use dimmed leading zeros to align track numbers within each
             album.</small></span></label>
-      <label class="settings-toggle settings-number" for="music-media-break"><span>Pause between sides or discs<small>Seconds before automatically starting a new vinyl side or CD in the same album. Set to 0 to disable. Play skips the wait.</small></span><input type="number" id="music-media-break" min="0" max="120" step="0.1" value="3" aria-label="Pause between sides or discs in seconds"></label>
+      <label class="settings-toggle settings-number" for="music-media-break"><span>Pause between sides or discs<small>Seconds before automatically starting a new vinyl side or CD in the same album. Set to 0 to disable. Play skips the wait.</small></span><input type="number" id="music-media-break" min="0" max="60" step="0.1" value="3" aria-label="Pause between sides or discs in seconds"></label>
+      <label class="settings-toggle" for="music-save-undo-patch"><input type="checkbox" id="music-save-undo-patch"><span>Save undo patches by default<small>When editing file tags, keep a verified binary patch that restores the previous file bytes.</small></span></label>
+      <p id="music-tag-review-status"></p>
+      <div class="settings-actions"><button id="music-review-tags">Review pending tags</button><button id="music-batch-tags">Batch edit music</button></div>
     </section>
     <section id="settings-theme" class="settings-section" aria-labelledby="theme-settings-title" hidden>
       <h3 id="theme-settings-title">Theme</h3>
@@ -170,8 +173,8 @@
     <p id="settings-notice" role="status"></p>
   </dialog>
   <footer class="player">
-    <input id="seek" type="range" min="0" max="1" step="any"
-          value="0" aria-label="Playback position">
+    <media-seek id="seek" min="0" max="1" step="any"
+      value="0" aria-label="Playback position"></media-seek>
     <div class="now">
       <div class="now-art" id="now-art">♫</div>
       <div><strong id="now-title">Nothing playing yet</strong><span id="now-detail">Find something you love.</span>
@@ -207,16 +210,87 @@
         aria-label="Show playback window">▣</button><button id="fullscreen" title="Fullscreen video"
         aria-label="Fullscreen video">⛶</button><button id="subtitles" title="Cycle subtitles"
         aria-label="Cycle subtitles">CC</button><button id="audio" title="Cycle audio tracks"
-        aria-label="Cycle audio tracks">♫</button><span>♪</span><input id="volume" type="range" min="0" max="100"
-        value="100" aria-label="Volume"><button id="queue-toggle" title="Queue" aria-label="Show queue">☷</button></div>
+        aria-label="Cycle audio tracks">♫</button><div id="volume"><label for="volume-control"><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" height="22px" width="22px" fill="#e3e3e3"><path d="M7,15V9h4l5-5V20l-5-5H7Z"/></svg></label>
+        <div class="volume-slider">
+          <svg id="volume-meter" viewBox="0 0 100 22" aria-hidden="true" focusable="false">
+            <defs>
+              <linearGradient id="volume-meter-fade-gradient" gradientUnits="userSpaceOnUse" x1="0" y1="0" x2="50" y2="0" spreadMethod="pad">
+                <stop offset="0" stop-color="white" stop-opacity="0.1" />
+                <stop offset="1" stop-color="white" stop-opacity="1" />
+              </linearGradient>
+              <mask id="volume-meter-fade" maskUnits="userSpaceOnUse" x="0" y="0" width="100" height="22" mask-type="alpha">
+                <rect width="100" height="22" fill="url(#volume-meter-fade-gradient)" />
+              </mask>
+            </defs>
+            <g mask="url(#volume-meter-fade)">
+              <path id="volume-meter-track" />
+              <path id="volume-meter-fill" />
+            </g>
+            <circle id="volume-meter-knob" />
+          </svg>
+          <input id="volume-control" type="range" min="0" max="100" value="100" aria-label="Volume">
+        </div>
+      </div><button id="queue-toggle" title="Queue" aria-label="Show queue">☷</button></div>
   </footer>
+  <dialog id="tag-editor" aria-labelledby="tag-editor-title">
+    <form id="tag-editor-form">
+      <div class="settings-heading"><h2 id="tag-editor-title">Edit tags</h2><button type="button" id="tag-editor-close" aria-label="Close tag editor">×</button></div>
+      <p id="tag-editor-path"></p>
+      <p class="tag-editor-help">Changes are written to this audio file. Saving records the engine version and file hash, then makes the file read-only. µmedia can edit its own protected files. Blank disc/side fields may inherit from the folder name.</p>
+      <fieldset id="tag-editor-fields" class="tag-fields">
+        <label>Title<input data-tag="title" maxlength="2048"></label>
+        <label>Artist<input data-tag="artist" maxlength="2048"></label>
+        <label>Album<input data-tag="album" maxlength="2048"></label>
+        <label>Album artist<input data-tag="albumArtist" maxlength="2048"></label>
+        <label>Genre<input data-tag="genre" maxlength="2048"></label>
+        <label>Year<input data-tag="year" type="number" min="1" max="9999" step="1"></label>
+        <label>Track number<input data-tag="trackNumber" type="number" min="1" max="4294967295" step="1"></label>
+        <label>Total tracks<input data-tag="trackTotal" type="number" min="1" max="4294967295" step="1"></label>
+        <label>Disc number<input data-tag="discNumber" type="number" min="1" max="4294967295" step="1"></label>
+        <label>Total discs<input data-tag="discTotal" type="number" min="1" max="4294967295" step="1"></label>
+        <label>Vinyl side<input data-tag="vinylSide" maxlength="1" pattern="[A-Za-z]" placeholder="A–Z"></label>
+      </fieldset>
+      <section id="tag-editor-artwork" class="tag-artwork" aria-label="Embedded album art"></section>
+      <label class="settings-toggle" for="tag-editor-undo"><input type="checkbox" id="tag-editor-undo"><span>Save an undo patch<small>Verify byte-for-byte restoration before committing this edit. Uses temporary disk space; the patch may be large.</small></span></label>
+      <div class="tag-restore"><label for="tag-editor-patches">Available undo patches for this exact file</label><small>Each patch restores the whole file to before that save. Undo multiple edits newest first.</small><select id="tag-editor-patches" aria-label="Undo patch"></select><button type="button" id="tag-editor-restore">Restore original bytes</button><button type="button" id="tag-editor-folder" class="quiet">Open patch folder</button></div>
+      <p id="tag-editor-status" role="status" aria-live="polite"></p>
+      <p id="tag-editor-error" role="alert"></p>
+      <div class="tag-editor-actions"><button type="submit" id="tag-editor-save">Save tags</button></div>
+    </form>
+  </dialog>
+  <dialog id="batch-tags" aria-labelledby="batch-tags-title">
+    <form id="batch-tags-form">
+      <div class="settings-heading"><h2 id="batch-tags-title">Review and edit music tags</h2><button type="button" id="batch-tags-close" aria-label="Close batch editor">×</button></div>
+      <p class="tag-editor-help">Select files, then choose Keep, Set, or Clear for each field. Keep preserves each file’s own value. Saving also approves unchanged files, records the engine version and SHA-256, and makes them read-only. No files change until you save.</p>
+      <div class="batch-tag-selection"><label><input type="checkbox" id="batch-tags-all"> Select all files</label><span id="batch-tags-count"></span></div>
+      <p class="batch-tag-hint">Folder groups contain only files in this batch; checkboxes include subfolders. Loading another folder or adding files resets fields to Keep. Saving applies to all checked files across folders.</p>
+      <div class="batch-tag-browser">
+        <nav class="batch-tag-folders" aria-label="Batch folders"><button type="button" id="batch-tags-all-folders">All folders</button><div id="batch-tags-folders"></div></nav>
+        <section class="batch-tag-folder-files" aria-label="Files in selected folder">
+          <div class="batch-tag-folder-heading"><strong id="batch-tags-folder-path"></strong><small id="batch-tags-folder-count"></small><button type="button" id="batch-tags-only-folder" hidden>Select only this folder</button></div>
+          <div id="batch-tags-files" aria-label="Files to edit"></div>
+          <div class="batch-tag-pages"><button type="button" id="batch-tags-previous">Previous</button><span id="batch-tags-page"></span><button type="button" id="batch-tags-next">Next</button></div>
+        </section>
+      </div>
+      <fieldset id="batch-tags-fields" class="tag-fields"></fieldset>
+      <section id="batch-tags-artwork" class="tag-artwork" aria-label="Embedded album art"></section>
+      <label class="settings-toggle"><input type="checkbox" id="batch-tags-undo"><span>Save undo patches<small>A separate verified patch for each file whose tags change.</small></span></label>
+      <p id="batch-tags-status" role="status" aria-live="polite"></p><p id="batch-tags-error" role="alert"></p>
+      <div class="tag-editor-actions"><button type="button" id="batch-tags-stop" hidden>Stop after current file</button><button type="submit" id="batch-tags-save">Save selected and protect</button></div>
+    </form>
+  </dialog>
   <div id="notice" role="status" hidden></div>
   <script src="../node_modules/animejs/dist/bundles/anime.umd.min.js"></script>
   <script src="play-pause.js"></script>
   <script src="grid-reflow.js"></script>
   <script src="search-transition.js"></script>
   <script src="playback-shortcuts.js"></script>
+  <script src="media-seek.js"></script>
+  <script src="waveform-seek.js"></script>
   <!-- Centered artwork experiment paused: <script src="album-anchor.js"></script> -->
+  <script src="tag-artwork.js"></script>
+  <script src="tag-editor.js"></script>
+  <script src="batch-tag-editor.js"></script>
   <script src="renderer.js"></script>
   <script src="signatures.js"></script>
 </body>
