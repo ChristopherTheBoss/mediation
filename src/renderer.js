@@ -355,12 +355,13 @@ function albumSection(album,previousArtwork){
   open.append(art);
   art.setAttribute('aria-hidden','true');
   section.setAttribute('aria-label',album.title+' by '+album.artist);
-  const info=element('div','album-info'),title=element('h3','album-title',album.title);
+  const info=element('div','album-info'),title=element('span','album-title',album.title);
+  title.setAttribute('role','heading');title.setAttribute('aria-level','3');
   const first=album.tracks[0],tags=first.tags||{};
   loadAlbumArtwork(art,first,{lazy:true});
   const details=[album.artist,tags.year,tags.genre,album.tracks.length+' '+(album.tracks.length===1?'track':'tracks')];
   if(album.tracks.every(track=>Number.isFinite(track.duration)&&track.duration>0))details.push(time(album.tracks.reduce((sum,track)=>sum+track.duration,0)));
-  info.append(title,element('p','album-grid-artist',album.artist),element('p','album-detail',details.filter(Boolean).join(' · ')));
+  info.append(title,element('span','album-artist',album.artist),element('span','album-detail',details.filter(Boolean).join(' · ')));
   header.append(open,info);section.append(header);
   const list=element('div','album-tracks');list.setAttribute('role','list');
   let previousDisc=null,discTrack=0;

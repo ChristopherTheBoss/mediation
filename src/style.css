@@ -505,10 +505,18 @@ main {
     content: "";
     grid-area: 1 / 1;
     width: 100%;
-    height: min(var(--main-edge-height), 50%);
-    background: linear-gradient(var(--main-edge-direction), var(--bg), transparent);
+    /* End the visible fade before the blur surface's inner boundary. */
+    height: min(calc(var(--main-edge-height) + var(--main-edge-blur) * 3), 50%);
+    background: linear-gradient(var(--main-edge-direction), var(--bg), transparent var(--main-edge-height));
     backdrop-filter: blur(var(--main-edge-blur));
-    mask-image: linear-gradient(var(--main-edge-direction), black, transparent);
+    mask-image: linear-gradient(
+        var(--main-edge-direction),
+        black,
+        #000e calc(var(--main-edge-height) * .25),
+        #0008 calc(var(--main-edge-height) * .5),
+        #0002 calc(var(--main-edge-height) * .75),
+        transparent var(--main-edge-height)
+    );
     pointer-events: none;
 }
 
@@ -788,6 +796,7 @@ h2 {
 }
 
 .album-title {
+    display: block;
     margin: 0 0 6px;
     font-size: 19px;
     font-weight: 500;
@@ -795,6 +804,7 @@ h2 {
 }
 
 .album-detail {
+    display: block;
     margin: 0;
     color: var(--muted);
     font-size: 12px;
@@ -1985,7 +1995,7 @@ input[type=range] {
     width: 100%;
 }
 
-.album-grid-artist {
+.album-artist {
     display: none;
 }
 
