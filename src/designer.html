@@ -1,0 +1,24 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline'; frame-src 'self' about:; img-src 'self' data:; object-src 'none'; base-uri 'none'">
+  <title>Animation Designer</title>
+  <link rel="stylesheet" href="fonts.css">
+  <link rel="stylesheet" href="designer.css">
+</head>
+<body>
+  <header>
+    <nav><button id="editor">📝 Editor</button></nav>
+  </header>
+  <main id="animation-stage" aria-label="Animation workspace">
+    <code id="html" contenteditable="plaintext-only" spellcheck="false" aria-label="HTML code"></code>
+    <code id="css" contenteditable="plaintext-only" spellcheck="false" aria-label="CSS code"></code>
+    <code id="js" contenteditable="plaintext-only" spellcheck="false" aria-label="JavaScript code"></code>
+    <iframe id="preview" title="Animation preview" sandbox="allow-scripts"></iframe>
+  </main>
+  <script src="playback-shortcuts.js"></script>
+  <script src="designer.js"></script>
+</body>
+</html>

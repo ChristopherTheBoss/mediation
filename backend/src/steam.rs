@@ -1,0 +1,204 @@
+//! Steam discovery and appmanifest import; Steam remains responsible for launch.
+use crate::{
+    keyvalues::{self, field},
+    models::{Game, SteamResult},
+    paths,
+};
+use anyhow::{Context, Result, bail};
+use serde_json::Value;
+use std::{
+    collections::{HashMap, HashSet},
+    fs,
+    io::Read,
+    path::{Path, PathBuf},
+};
+
+pub fn app_id(value: &str) -> Option<String> {
+    if value.is_empty() || !value.bytes().all(|v| v.is_ascii_digit()) {
+        return None;
+    }
+    let number = value.parse::<u32>().ok()?;
+    (number > 0).then(|| number.to_string())
+}
+
+pub fn discover() -> Option<String> {
+    let mut roots = Vec::new();
+    #[cfg(windows)]
+    {
+        use std::{os::windows::process::CommandExt, process::Command};
+        if let Ok(output) = Command::new("reg.exe")
+            .args(["query", r"HKCU\Software\Valve\Steam", "/v", "SteamPath"])
+            .creation_flags(0x08000000)
+            .output()
+        {
+            let text = String::from_utf8_lossy(&output.stdout);
+            for line in text.lines().filter(|line| line.contains("SteamPath")) {
+                if let Some((_, value)) = line.split_once("REG_SZ") {
+                    roots.push(PathBuf::from(value.trim()));
+                }
+            }
+        }
+    }
+    for variable in ["ProgramFiles(x86)", "ProgramFiles"] {
+        if let Some(root) = std::env::var_os(variable) {
+            roots.push(PathBuf::from(root).join("Steam"));
+        }
+    }
+    if cfg!(windows) {
+        roots.push(PathBuf::from(r"C:\Program Files (x86)\Steam"));
+    }
+    roots
+        .into_iter()
+        .map(|root| root.join("steamapps").join("libraryfolders.vdf"))
+        .find(|file| file.is_file())
+        .map(|file| paths::display(&file))
+}
+
+fn read_text(file: &Path) -> Result<String> {
+    let mut bytes = Vec::new();
+    fs::File::open(file)?
+        .take(16 * 1024 * 1024 + 1)
+        .read_to_end(&mut bytes)?;
+    if bytes.len() > 16 * 1024 * 1024 {
+        bail!("Steam metadata file is too large");
+    }
+    Ok(String::from_utf8(bytes)?)
+}
+
+fn text<'a>(value: &'a Value, key: &str) -> Option<&'a str> {
+    field(value, key)?.as_str()
+}
+fn number(value: &Value, key: &str) -> f64 {
+    text(value, key)
+        .and_then(|value| value.parse::<f64>().ok())
+        .filter(|value| value.is_finite())
+        .unwrap_or(0.0)
+        .max(0.0)
+}
+
+fn manifest(file: &Path, library: &Path, filename_id: &str) -> Result<Game> {
+    let document = keyvalues::parse(&read_text(file)?)?;
+    let state = field(&document, "AppState").context("Invalid Steam app manifest")?;
+    let id = text(state, "appid")
+        .and_then(app_id)
+        .context("Invalid Steam AppID")?;
+    if Some(id.clone()) != app_id(filename_id) {
+        bail!("Manifest filename and AppID differ");
+    }
+    let title = text(state, "name")
+        .filter(|value| !value.trim().is_empty())
+        .context("Missing Steam app name")?;
+    let directory = text(state, "installdir")
+        .filter(|value| !value.trim().is_empty())
+        .context("Missing installation directory")?;
+    let common = library.join("steamapps").join("common");
+    let install = paths::absolute(&common.join(directory));
+    if Path::new(directory).is_absolute()
+        || !paths::contains(&paths::display(&common), &paths::display(&install))
+        || paths::key(&common) == paths::key(&install)
+    {
+        bail!("Invalid game installation directory");
+    }
+    let flags = number(state, "StateFlags") as i64;
+    Ok(Game {
+        id: format!("steam:{id}"),
+        appid: id,
+        title: title.trim().into(),
+        path: paths::display(&install),
+        library: paths::display(library),
+        manifest: paths::display(file),
+        kind: "game".into(),
+        folder: "Steam".into(),
+        format: "STEAM".into(),
+        bytes: number(state, "SizeOnDisk"),
+        modified: number(state, "LastUpdated") * 1000.0,
+        buildid: text(state, "buildid").unwrap_or("").into(),
+        state_flags: flags,
+        installed: flags & 4 != 0 && install.is_dir(),
+    })
+}
+
+pub fn scan(file: &Path) -> Result<SteamResult> {
+    let file = paths::absolute(file);
+    let document = keyvalues::parse(&read_text(&file)?)?;
+    let entries = field(&document, "libraryfolders")
+        .and_then(Value::as_object)
+        .context("This is not a Steam libraryfolders.vdf file")?;
+    let mut roots = vec![
+        file.parent()
+            .and_then(Path::parent)
+            .context("Invalid Steam library path")?
+            .to_path_buf(),
+    ];
+    for (key, value) in entries {
+        if !key.is_empty()
+            && key.bytes().all(|value| value.is_ascii_digit())
+            && let Some(root) = value
+                .as_str()
+                .or_else(|| text(value, "path"))
+                .filter(|root| !root.trim().is_empty())
+        {
+            roots.push(paths::absolute(Path::new(root)));
+        }
+    }
+    let mut seen = HashSet::new();
+    roots.retain(|root| seen.insert(paths::key(root)));
+    let mut result = SteamResult {
+        libraries: roots.iter().map(|root| paths::display(root)).collect(),
+        ..SteamResult::default()
+    };
+    let mut games: HashMap<String, Game> = HashMap::new();
+    for root in roots {
+        let steamapps = root.join("steamapps");
+        let entries = match fs::read_dir(&steamapps) {
+            Ok(entries) => entries,
+            Err(error) => {
+                warn(&mut result, &steamapps, &error.to_string());
+                continue;
+            }
+        };
+        for entry in entries {
+            let entry = match entry {
+                Ok(entry) => entry,
+                Err(error) => {
+                    warn(&mut result, &steamapps, &error.to_string());
+                    continue;
+                }
+            };
+            let name = entry.file_name().to_string_lossy().into_owned();
+            let lower = name.to_ascii_lowercase();
+            let Some(id) = lower
+                .strip_prefix("appmanifest_")
+                .and_then(|name| name.strip_suffix(".acf"))
+            else {
+                continue;
+            };
+            if app_id(id).is_none() || !entry.file_type().is_ok_and(|kind| kind.is_file()) {
+                continue;
+            }
+            match manifest(&entry.path(), &root, id) {
+                Ok(game) => {
+                    let replace = games.get(&game.id).is_none_or(|previous| {
+                        (game.installed && !previous.installed)
+                            || (game.installed == previous.installed
+                                && game.modified > previous.modified)
+                    });
+                    if replace {
+                        games.insert(game.id.clone(), game);
+                    }
+                }
+                Err(error) => warn(&mut result, &entry.path(), &error.to_string()),
+            }
+        }
+    }
+    result.games = games.into_values().collect();
+    result
+        .games
+        .sort_by_cached_key(|game| game.title.to_lowercase());
+    Ok(result)
+}
+
+fn warn(result: &mut SteamResult, file: &Path, error: &str) {
+    result.unreadable.push(paths::display(file));
+    result.warnings.push(format!("{}: {error}", file.display()));
+}

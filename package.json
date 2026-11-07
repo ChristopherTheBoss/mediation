@@ -2,15 +2,22 @@
   "name": "mumedia",
   "version": "0.1.0",
   "private": true,
-  "description": "JavaScript music and video library powered by libmpv",
+  "description": "JavaScript media library and libmpv player with a Rust/SQLite backend",
   "main": "src/main.cjs",
   "scripts": {
     "start": "electron .",
-    "test": "node --test test/*.test.cjs",
-    "check": "node --check src/main.cjs && node --check src/mpv.cjs && node --check src/library.cjs && node --check src/renderer.js && node --check src/preload.cjs && node --check src/video-surface.cjs && node --check src/developer-canvas.cjs && node --check src/canvas-preload.cjs && node --check src/canvas.js && node --check src/fullscreen-transition.cjs && node --check src/fullscreen-transition.js && node --check src/vignette.js && node --check src/video-scale-transition.cjs && node --check src/database.cjs && node --check src/steam.cjs && node --check src/window-accent.cjs && node --check src/resize-border.cjs && node --check src/border-animation.cjs",
-    "setup": "npm install && install-electron"
+    "test": "npm run test:rust && npm run test:js",
+    "check": "node --check src/resume-position.cjs && node --check src/media-break.cjs && node --check src/main.cjs && node --check src/color-profile.cjs && node --check src/artwork.cjs && node --check src/album-palettes.cjs && node --check src/cover-palette.js && node --check src/mpv.cjs && node --check src/pause-fade.cjs && node --check src/album-anchor.js && node --check src/grid-reflow.js && node --check src/signatures.js && node --check src/search-transition.js && node --check src/media-seek.js && node --check src/waveform-seek.js && node --check src/waveform-worker.cjs && node --check src/embedded-artwork.cjs && node --check src/tag-artwork.js && node --check src/tag-editor.js && node --check src/batch-tag-editor.js && node --check src/renderer.js && node --check src/play-pause.js && node --check src/playback-shortcuts.js && node --check src/playback-shortcuts.cjs && node --check src/preload.cjs && node --check src/video-surface.cjs && node --check src/developer-canvas.cjs && node --check src/designer.cjs && node --check src/designer-preload.cjs && node --check src/designer.js && node --check src/developer-tools.cjs && node --check src/canvas-preload.cjs && node --check src/canvas.js && node --check src/fullscreen-transition.cjs && node --check src/fullscreen-transition.js && node --check src/vignette.js && node --check src/video-scale-transition.cjs && node --check src/window-accent.cjs && node --check src/resize-border.cjs && node --check src/border-animation.cjs && node --check src/backend.cjs && node --check src/library-monitor.cjs && node --check scripts/build-backend.cjs && node --check scripts/rust-toolchain.cjs && node --check scripts/ensure-backend.cjs && node --check scripts/test-backend.cjs && node --check src/windows-shortcut.cjs && node --check scripts/create-shortcut.cjs",
+    "setup": "npm install && install-electron && npm run build:backend",
+    "build:backend": "node scripts/build-backend.cjs",
+    "prestart": "node scripts/ensure-backend.cjs",
+    "test:rust": "node scripts/test-backend.cjs",
+    "test:js": "node --test test/*.test.cjs",
+    "pretest:js": "node scripts/ensure-backend.cjs",
+    "shortcut": "electron . --mumedia-create-shortcut"
   },
   "dependencies": {
+    "animejs": "^4.5.0",
     "koffi": "^2.14.1"
   },
   "devDependencies": {

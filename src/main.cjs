@@ -1,55 +1,100 @@
 
-const {app,BrowserWindow,BaseWindow,ipcMain,dialog,Menu,shell,systemPreferences}=require('electron');
+const {app,BrowserWindow,BaseWindow,ipcMain,dialog,Menu,shell,systemPreferences,protocol,nativeImage,powerMonitor}=require('electron');
 const path=require('node:path');
-const {readDefaultAccentColor,dimAccentColor}=require('./window-accent.cjs');
-const {attachResizeBorder}=require('./resize-border.cjs');
-const {scan}=require('./library.cjs');
-const {scanSteam,findSteamLibraryFile,appId}=require('./steam.cjs');
-const {LibraryDatabase}=require('./database.cjs');
-const {Mpv,findMpvLibrary}=require('./mpv.cjs');
-const {createVideoSurface}=require('./video-surface.cjs');
-const {createDeveloperCanvas}=require('./developer-canvas.cjs');
-const {createFullscreenTransition}=require('./fullscreen-transition.cjs');
-const fullscreenTransition=createFullscreenTransition();
-const {createVideoScaleTransition}=require('./video-scale-transition.cjs');
-const videoScaleTransition=createVideoScaleTransition();
-// Keep the existing library location when the displayed app name changes.
+const {createColorProfilePreference}=require('./color-profile.cjs');
+const {AlbumArtwork}=require('./artwork.cjs');
+const {rememberPosition,playbackStartPosition}=require('./resume-position.cjs');
+const {mediaBoundary,mediaBreakDuration,createMediaBreak,MAX_MEDIA_BREAK_MS}=require('./media-break.cjs');
+protocol.registerSchemesAsPrivileged([{scheme:'mumedia-art',privileges:{standard:true,secure:true}}]);
+const {WINDOWS_APP_ID,prepareShortcutLaunch,windowRelaunchDetails}=require('./windows-shortcut.cjs');
+if(process.platform==='win32')app.setAppUserModelId(WINDOWS_APP_ID);
+if(process.argv.includes('--mumedia-create-shortcut')){require('../scripts/create-shortcut.cjs');return;}
+const shortcutStartup=prepareShortcutLaunch();
+if(!shortcutStartup.ok){dialog.showErrorBox('µmedia could not start',shortcutStartup.message);app.exit(1);return;}
+// Resolve the launcher's data directory before reading early Chromium settings.
 const dataDirectory=process.env.REEL_DATA_DIR||path.join(app.getPath('appData'),'reel-media-library');
 require('node:fs').mkdirSync(dataDirectory,{recursive:true});
 app.setPath('userData',dataDirectory);
 app.setName('µmedia');
+const colorProfile=createColorProfilePreference(dataDirectory,app.commandLine);
+const windowIcon=path.join(__dirname,'assets','mumedia.png');
+const {readDefaultAccentColor,dimAccentColor}=require('./window-accent.cjs');
+const {attachResizeBorder}=require('./resize-border.cjs');
+const {LibraryBackend}=require('./backend.cjs');
+const {createLibraryMonitor}=require('./library-monitor.cjs');
+const {WaveformWorker}=require('./waveform-worker.cjs');
+const {AlbumPalettes}=require('./album-palettes.cjs');
+const appId=value=>typeof value==='string'&&/^[1-9]\d{0,9}$/.test(value)&&Number(value)<=4294967295?value:null;
+const {Mpv,findMpvLibrary}=require('./mpv.cjs');
+const {createVideoSurface}=require('./video-surface.cjs');
+const {createDeveloperCanvas}=require('./developer-canvas.cjs');
+const {createAnimationDesigner}=require('./designer.cjs');
+const {attachDeveloperTools}=require('./developer-tools.cjs');
+const {createFullscreenTransition}=require('./fullscreen-transition.cjs');
+const fullscreenTransition=createFullscreenTransition();
+const {createVideoScaleTransition}=require('./video-scale-transition.cjs');
+const videoScaleTransition=createVideoScaleTransition();
 // Captured fresh at startup; the adjusted color never replaces the original.
 let defaultAccentColor=null,borderAccentColor=null;
-let win,video,mpv,state,items=[],queue=[],index=-1,last={},database,saveChain=Promise.resolve(),scanPromise;
+let artwork;
+let waveforms;
+let albumPalettes;
+let libraryMonitor;
+let acceptedLibrarySequence=0;
+let win,video,mpv,state,items=[],queue=[],index=-1,last={},backend,backendSettings={},backendHasIndex=false,saveChain=Promise.resolve(),scanPromise;
+let playRequest=0;
+let restartRequested=false;
+const mediaBreak=createMediaBreak({advance:next=>playAt(next,{reason:'queue-ended'}),changed:()=>sendPlayback(),failure:message=>send('notice',message)});
 function send(channel,data){if(win && !win.isDestroyed()) win.webContents.send(channel,data);}
-function save(){const snapshot=JSON.parse(JSON.stringify(state));saveChain=saveChain.catch(()=>{}).then(()=>database.saveState(snapshot));return saveChain;}
-function snapshot(){return {items,folders:state.folders,favorites:state.favorites,positions:state.positions,queue,index,current:queue[index]||null,engine:!!mpv,engineAvailable:process.platform==='win32'&&!!findMpvLibrary(state.dll),developerRefreshEnabled:database?.setting('developer_refresh_button')==='1',steamSource:database?.setting('steam_source')||''};}
-function remember(){const id=queue[index];if(id && last.duration>0 && !last.idle) state.positions[id]=last.duration-last.position<8?0:last.position;}
-function loadItems(){items=[...database.getMedia(),...database.getGames()];}
+function sendPlayback(){send('playback',{...last,current:queue[index]||null,index,queue,intermission:mediaBreak.pending});}
+function save(){const value=JSON.parse(JSON.stringify({positions:state.positions,positionSavedAt:state.positionSavedAt||{},dll:state.dll}));saveChain=saveChain.catch(()=>{}).then(()=>backend.call('playback.save',value));return saveChain;}
+async function saveForPlayback(){try{await save();}catch(e){send('notice','Could not save playback position: '+e.message);}}
+function snapshot(){return {items,folders:state.folders,favorites:state.favorites,positions:state.positions,queue,index,current:queue[index]||null,engine:!!mpv,engineAvailable:process.platform==='win32'&&!!findMpvLibrary(state.dll),developerRefreshEnabled:backendSettings.developer_refresh_button==='1',forceSrgbEnabled:colorProfile.enabled,forceSrgbActive:colorProfile.active,musicTrackNumberPadding:backendSettings.music_pad_track_numbers!=='0',musicMediaBreakMs:mediaBreakDuration(backendSettings),musicSaveUndoPatch:backendSettings.music_save_undo_patch==='1',steamSource:backendSettings.steam_source||''};}
+function remember(){rememberPosition(state,items.find(item=>item.id===queue[index]),last);}
+function acceptLibrary(value){
+  const sequence=backend.sequenceOf(value);
+  // Promise chains can finish out of order even though Rust handles requests serially.
+  if(sequence&&sequence<acceptedLibrarySequence)return false;
+  acceptedLibrarySequence=Math.max(acceptedLibrarySequence,sequence);
+  const positions=state?.positions,positionSavedAt=state?.positionSavedAt,dll=state?.dll;
+  state=value.state;
+  // Playback can advance while a Rust scan is running; keep the current session's positions.
+  if(positions)state.positions={...state.positions,...positions};
+  if(positionSavedAt)state.positionSavedAt={...state.positionSavedAt,...positionSavedAt};
+  if(dll!==undefined)state.dll=dll;
+  items=value.items.sort((a,b)=>a.title.localeCompare(b.title));
+  backendSettings=value.settings;backendHasIndex=value.hasIndex;
+  return true;
+}
+function publishLibrary(value){
+  const accepted=acceptLibrary(value);
+  if(value.artworkChanged)artwork?.clear();
+  // A newer snapshot already contains these index changes; still deliver artwork invalidation.
+  if(!accepted&&!value.artworkChanged)return snapshot();
+  const result={...snapshot(),warnings:accepted?value.warnings||[]:[],...(value.artworkChanged?{artworkChanged:true}:{})};
+  send('library',result);return result;
+}
 let steamScanPromise;
 async function refreshGames({choose=false,prompt=false}={}){
   if(steamScanPromise){await steamScanPromise;return refreshGames({choose,prompt});}
   steamScanPromise=(async()=>{
-    let source=database.setting('steam_source')||await findSteamLibraryFile();
+    let source=backendSettings.steam_source||await backend.call('steam.discover');
     if(choose || (!source&&prompt)){
       const result=await dialog.showOpenDialog(win,{title:'Choose Steam libraryfolders.vdf',defaultPath:source||undefined,filters:[{name:'Steam library folders',extensions:['vdf']}],properties:['openFile']});
       if(result.canceled)return snapshot();
       source=result.filePaths[0];
     }
     if(!source)return snapshot();
-    const result=await scanSteam(source);
-    if(app.isQuitting)return snapshot();
-    database.updateGames(result,source);loadItems();
-    const value={...snapshot(),warnings:result.warnings};
-    send('library',value);return value;
+    const result=await backend.call('steam.import',{file:source});
+    return app.isQuitting?snapshot():publishLibrary(result);
   })();
   try{return await steamScanPromise;}finally{steamScanPromise=null;}
 }
 async function refresh(){
-  if(scanPromise){await scanPromise;return refresh();}
-  const folders=[...state.folders];
-  scanPromise=(async()=>{const result=await scan(folders);if(app.isQuitting)return snapshot();if(JSON.stringify(folders)!==JSON.stringify(state.folders))return {...snapshot(),warnings:result.warnings};database.updateIndex(result.items,folders,result.unreadable);loadItems();send('library',snapshot());return {...snapshot(),warnings:result.warnings};})();
-  try{return await scanPromise;}finally{scanPromise=null;}
+  if(scanPromise)return scanPromise;
+  artwork?.clear();
+  scanPromise=backend.call('library.scan').then(value=>app.isQuitting?snapshot():publishLibrary(value)).finally(()=>{scanPromise=null;});
+  return scanPromise;
 }
 async function enterFullscreen(options={}){
   const target=video,player=mpv;
@@ -79,7 +124,7 @@ async function exitFullscreen(){
 function engine(){
   if(mpv) return;
   if(process.platform!=='win32') throw new Error('This first version targets Windows.');
-  video=new BaseWindow({width:1000,height:640,show:false,frame:false,title:'µmedia · Playback',backgroundColor:'#000000',autoHideMenuBar:true});
+  video=new BaseWindow({icon:windowIcon,width:1000,height:640,show:false,frame:false,title:'µmedia · Playback',backgroundColor:'#000000',autoHideMenuBar:true});
   if(borderAccentColor)video.setAccentColor(borderAccentColor);
   // Keep the native video surface free of Chromium's full-window web view.
   video.on('close',e=>{if(!app.isQuitting){e.preventDefault();video.hide();if(mpv) mpv.command('set','pause','yes');}});
@@ -97,15 +142,24 @@ function engine(){
   host.on('enter-full-screen',syncCursor);
   host.on('leave-full-screen',syncCursor);
   syncCursor();
-  mpv.on('state',s=>{last=s;send('playback',{...s,current:queue[index]||null,index,queue});});
+  mpv.on('state',s=>{last=s;sendPlayback();});
   mpv.on('failure',message=>send('notice',message));
-  mpv.on('ended',()=>{const id=queue[index];if(id) state.positions[id]=0;if(index+1<queue.length) playAt(index+1).catch(e=>send('notice',e.message));else {last={...last,idle:true};send('notice','Queue finished');save().catch(e=>send('notice',e.message));}});
+  mpv.on('ended',()=>{
+    const id=queue[index];if(id){state.positions[id]=0;if(state.positionSavedAt)delete state.positionSavedAt[id];}
+    last={...last,idle:true};
+    if(index+1<queue.length){
+      const boundary=mediaBoundary(items.find(item=>item.id===id),items.find(item=>item.id===queue[index+1]));
+      if(mediaBreak.start(boundary,index+1,mediaBreakDuration(backendSettings)))save().catch(e=>send('notice',e.message));
+      else playAt(index+1,{reason:'queue-ended'}).catch(e=>send('notice',e.message));
+    }else {sendPlayback();send('notice','Queue finished');save().catch(e=>send('notice',e.message));}
+  });
 }
-async function playAt(next,{fullscreen=false}={}){
+async function playAt(next,{fullscreen=false,reason='selected',startAt}={}){
+  const request=++playRequest;mediaBreak.cancel();
   const item=items.find(x=>x.id===queue[next]);
   if(!item || item.kind==='game') throw new Error('This file is no longer in the library. Rescan your folders.');
-  remember();await save();engine();
-  const resume=Math.max(0,Number(state.positions[item.id])||0);
+  remember();await saveForPlayback();if(request!==playRequest||app.isQuitting)return snapshot();engine();
+  const resume=playbackStartPosition(state,item,{reason,startAt});
   const startFullscreen=fullscreen&&item.kind==='video';
   const load=()=>{
     video.setTitle('µmedia · '+item.title);
@@ -128,10 +182,26 @@ function handle(name,fn){ipcMain.handle(name,async(event,...args)=>{
   try{return {ok:true,value:await fn(...args)};}catch(e){return {ok:false,error:e.message};}
 });}
 app.whenReady().then(async()=>{
-  try{database=new LibraryDatabase(path.join(app.getPath('userData'),'library.sqlite'),path.join(app.getPath('userData'),'library.json'));state=database.readState();loadItems();}catch(e){dialog.showErrorBox('µmedia library',e.message);app.quit();return;}
+  try{
+    backend=new LibraryBackend(app.getPath('userData'),{watchFolders:process.platform==='win32',autoRestart:true,powerMonitor});
+    libraryMonitor=createLibraryMonitor({
+      reconcile:params=>backend.call('library.reconcile',params),
+      publish:publishLibrary,
+      notice:message=>send('notice',message),
+    });
+    backend.on('library-change',change=>libraryMonitor.changed(change));
+    backend.on('failure',message=>send('notice',message));
+    backend.on('recovered',value=>{if(!app.isQuitting)publishLibrary(value);});
+    acceptLibrary(await backend.initialize());
+  }catch(e){dialog.showErrorBox('µmedia library',e.message);app.quit();return;}
+  artwork=new AlbumArtwork(dataDirectory,{inspect:data=>nativeImage.createFromBuffer(data).getSize(),embedded:id=>backend.call('artwork.embedded',{id})});
+  waveforms=new WaveformWorker(dataDirectory,{powerMonitor});
+  albumPalettes=new AlbumPalettes(asset=>backend.call('palette.generate',{asset},60000));
+  protocol.handle('mumedia-art',request=>artwork.response(request.url));
   Menu.setApplicationMenu(null);
-  win=new BrowserWindow({frame:false,width:1340,height:880,minWidth:960,minHeight:650,title:'µmedia',backgroundColor:'#101311',webPreferences:{preload:path.join(__dirname,'preload.cjs'),contextIsolation:true,nodeIntegration:false,sandbox:true}});
+  win=new BrowserWindow({icon:windowIcon,frame:false,width:1340,height:880,minWidth:960,minHeight:650,title:'µmedia',backgroundColor:'#101311',webPreferences:{preload:path.join(__dirname,'preload.cjs'),contextIsolation:true,nodeIntegration:false,sandbox:true}});
   if(process.platform==='win32'){
+    win.setAppDetails(windowRelaunchDetails());
     defaultAccentColor=readDefaultAccentColor(win,systemPreferences);
     if(defaultAccentColor){
       borderAccentColor=dimAccentColor(defaultAccentColor);
@@ -141,19 +211,49 @@ app.whenReady().then(async()=>{
   if(process.platform==='win32')attachResizeBorder(win,{idleColor:borderAccentColor??win.getAccentColor(),hoverColor:defaultAccentColor??true});
   win.webContents.setWindowOpenHandler(()=>({action:'deny'}));
   win.webContents.on('will-navigate',e=>e.preventDefault());
-  const developerCanvas=createDeveloperCanvas(win);
+  const developerTools=attachDeveloperTools(win.webContents,()=>backendSettings.developer_refresh_button==='1');
+  const onTogglePlayback=()=>send('playback-shortcut',null);
+  const developerCanvas=createDeveloperCanvas(win,{onTogglePlayback});
+  const animationDesigner=createAnimationDesigner(win,{icon:windowIcon,onTogglePlayback});
   handle('developer:open',()=>developerCanvas.open());
-  handle('developer:tools',()=>{win.webContents.openDevTools({mode:'detach'});return {open:true};});
-  handle('developer:refresh-toggle',enabled=>{
+  handle('developer:tools',()=>developerTools.open());
+  handle('developer:designer',()=>animationDesigner.open());
+  handle('developer:refresh-toggle',async enabled=>{
     if(typeof enabled!=='boolean')throw new Error('Invalid refresh setting');
-    database.setSetting('developer_refresh_button',enabled?'1':'0');
+    return publishLibrary(await backend.call('settings.set',{key:'developer_refresh_button',value:enabled}));
+  });
+  handle('developer:srgb-toggle',enabled=>{
+    colorProfile.setEnabled(enabled);
     const value=snapshot();send('library',value);return value;
   });
+  handle('music:padding-toggle',async enabled=>{
+    if(typeof enabled!=='boolean')throw new Error('Invalid track-number padding setting');
+    return publishLibrary(await backend.call('settings.set',{key:'music_pad_track_numbers',value:enabled}));
+  });
+  handle('music:undo-patch-default',async enabled=>{
+    if(typeof enabled!=='boolean')throw new Error('Invalid undo patch setting');
+    return publishLibrary(await backend.call('settings.set',{key:'music_save_undo_patch',value:enabled}));
+  });
+  handle('music:media-break',async milliseconds=>{
+    if(!Number.isInteger(milliseconds)||milliseconds<0||milliseconds>MAX_MEDIA_BREAK_MS)throw new Error('Side/disc pause must be between 0 and 60 seconds.');
+    const result=publishLibrary(await backend.call('settings.set',{key:'music_media_break_ms',value:milliseconds}));
+    if(milliseconds===0&&mediaBreak.pending)await mediaBreak.finish();
+    return {...result,...snapshot()};
+  });
   handle('developer:refresh',()=>{
-    if(database.setting('developer_refresh_button')!=='1')throw new Error('Enable the refresh button in Developer settings first.');
+    if(backendSettings.developer_refresh_button!=='1')throw new Error('Enable Developer mode in Settings first.');
     // Reply before reloading so the invoking page can finish its request.
     setTimeout(()=>{if(!win.isDestroyed()&&!app.isQuitting)win.webContents.reloadIgnoringCache();},50);
     return {reloading:true};
+  });
+  handle('developer:restart',()=>{
+    if(backendSettings.developer_refresh_button!=='1')throw new Error('Enable Developer mode in Settings first.');
+    if(!restartRequested&&!app.isQuitting){
+      restartRequested=true;
+      // Reply first, then use the normal save-and-shutdown path.
+      setTimeout(()=>app.quit(),50);
+    }
+    return {restarting:true};
   });
   handle('window:control',action=>{
     if(action==='minimize')win.minimize();
@@ -166,10 +266,40 @@ app.whenReady().then(async()=>{
   win.on('maximize',sendWindowState);win.on('unmaximize',sendWindowState);
   win.webContents.on('did-finish-load',sendWindowState);
   handle('library:get',()=>snapshot());
+  handle('metadata:read',id=>backend.call('metadata.read',{id},600000));
+  let artworkAnalysisGeneration=0;
+  handle('metadata:artwork-cancel',()=>{artworkAnalysisGeneration++;return {canceled:true};});
+  handle('metadata:artwork',async ids=>{
+    const allowed=new Set(items.filter(item=>item.kind==='music').map(item=>item.id));
+    if(!Array.isArray(ids)||!ids.length||ids.length>100000||new Set(ids).size!==ids.length||!ids.every(id=>typeof id==='string'&&allowed.has(id)))throw new Error('Invalid artwork selection');
+    const token=++artworkAnalysisGeneration;
+    return require('./embedded-artwork.cjs').analyzeEmbeddedArtwork(ids,{
+      extract:id=>backend.call('artwork.inspect',{id},600000),
+      inspect:data=>nativeImage.createFromBuffer(data).getSize(),
+      active:()=>token===artworkAnalysisGeneration&&!app.isQuitting
+    });
+  });
+  handle('metadata:save',async edit=>{const value=await backend.call('metadata.save',edit,600000);return {...publishLibrary(value),edit:value.edit};});
+  handle('metadata:restore',async edit=>publishLibrary(await backend.call('metadata.restore',edit,600000)));
+  handle('metadata:patches-folder',async()=>{
+    const folder=path.join(dataDirectory,'tag-patches');await require('node:fs/promises').mkdir(folder,{recursive:true});
+    const error=await shell.openPath(folder);if(error)throw new Error(error);return {opened:true};
+  });
+  handle('artwork:get',id=>artwork.resolve(items.find(item=>item.id===id),items));
+  handle('artwork:palette',async id=>{
+    const item=items.find(item=>item.id===id&&item.kind==='music');
+    if(!item)throw new Error('Unknown music item');
+    return albumPalettes.get(await artwork.resolve(item,items));
+  });
+  handle('waveform:get',id=>{
+    if(typeof id!=='string'||!items.some(item=>item.id===id&&item.kind==='music'))throw new Error('Unknown music item');
+    return waveforms.get(id);
+  });
   handle('library:add',async()=>{
     const r=await dialog.showOpenDialog(win,{title:'Add media folders',properties:['openDirectory','multiSelections']});
     if(r.canceled) return snapshot();
-    state.folders=[...new Set([...state.folders,...r.filePaths])];await save();return refresh();
+    artwork.clear();
+    return publishLibrary(await backend.call('folders.add',{folders:r.filePaths}));
   });
   handle('library:scan',async()=>{await refresh();return refreshGames();});
   handle('games:import',()=>refreshGames({prompt:true}));
@@ -181,11 +311,11 @@ app.whenReady().then(async()=>{
     await shell.openExternal('steam://rungameid/'+appId(game.appid));
     return snapshot();
   });
-  handle('library:remove',async folder=>{if(!state.folders.includes(folder)) throw new Error('Unknown folder');state.folders=state.folders.filter(f=>f!==folder);await save();return refresh();});
-  handle('library:favorite',async id=>{if(!items.some(x=>x.id===id)) throw new Error('Unknown media');state.favorites=state.favorites.includes(id)?state.favorites.filter(x=>x!==id):[...state.favorites,id];await save();return snapshot();});
+  handle('library:remove',async folder=>{artwork.clear();return publishLibrary(await backend.call('folders.remove',{folder}));});
+  handle('library:favorite',async id=>publishLibrary(await backend.call('favorites.toggle',{id})));
   handle('engine:choose',async()=>{
     const r=await dialog.showOpenDialog(win,{title:'Choose Windows x64 libmpv DLL',filters:[{name:'libmpv library',extensions:['dll']}],properties:['openFile']});
-    if(!r.canceled){fullscreenTransition.cancel();videoScaleTransition.cancel();await videoScaleTransition.wait();remember();if(mpv){mpv.close();mpv=null;}if(video){video.destroy();video=null;}state.dll=r.filePaths[0];await save();engine();}
+    if(!r.canceled){++playRequest;mediaBreak.cancel();fullscreenTransition.cancel();videoScaleTransition.cancel();await videoScaleTransition.wait();remember();if(mpv){mpv.close();mpv=null;}if(video){video.destroy();video=null;}state.dll=r.filePaths[0];await save();engine();}
     return snapshot();
   });
   handle('player:play',async(id,ids)=>{
@@ -193,12 +323,15 @@ app.whenReady().then(async()=>{
     const allowed=new Set(items.filter(x=>x.kind!=='game').map(x=>x.id));
     const next=ids.filter(x=>allowed.has(x));
     if(!next.includes(id)) throw new Error('Unknown media');
+    ++playRequest;mediaBreak.cancel();
     if(fullscreenTransition.isRunning()){fullscreenTransition.cancel();await fullscreenTransition.wait();}
     if(videoScaleTransition.isRunning()){videoScaleTransition.cancel();await videoScaleTransition.wait();}
-    engine();remember();await save();queue=next;index=-1;return playAt(queue.indexOf(id),{fullscreen:true});
+    engine();remember();await saveForPlayback();queue=next;index=-1;return playAt(queue.indexOf(id),{fullscreen:true});
   });
   handle('player:control',async(action,value)=>{
     if(!mpv) throw new Error('Play a file first, or choose libmpv to enable playback.');
+    if(action==='pause'&&mediaBreak.pending){await mediaBreak.finish();return snapshot();}
+    if(['next','previous','stop','seek'].includes(action)){++playRequest;mediaBreak.cancel();}
     if(action==='pause') mpv.command('cycle','pause');
     else if(action==='seek' && Number.isFinite(value)) mpv.command('seek',Math.max(0,Math.min(last.duration||0,value)),'absolute');
     else if(action==='volume' && Number.isFinite(value)) mpv.command('set','volume',Math.max(0,Math.min(100,value)));
@@ -211,18 +344,37 @@ app.whenReady().then(async()=>{
     else if(action==='stop'){remember();mpv.command('stop');await save();}
     return snapshot();
   });
-  await win.loadFile(path.join(__dirname,'index.html'));
-  if(!database.hasIndex())await refresh();
-  await refreshGames().catch(e=>send('notice','Steam import: '+e.message));
-  const autosave=setInterval(()=>{remember();save().catch(e=>send('notice',e.message));},10000);
+  let autosave;
   win.on('closed',()=>{clearInterval(autosave);app.quit();});
+  await win.loadFile(path.join(__dirname,'index.html'));
+  if(app.isQuitting)return;
+  // Reconcile changes made while the app was closed, reusing unchanged metadata.
+  libraryMonitor.changed({full:true,force:!backendHasIndex});await libraryMonitor.flush();
+  if(app.isQuitting)return;
+  await refreshGames().catch(e=>send('notice','Steam import: '+e.message));
+  if(app.isQuitting)return;
+  autosave=setInterval(()=>{remember();save().catch(e=>send('notice',e.message));},10000);
 }).catch(e=>{dialog.showErrorBox('µmedia',e.message);app.quit();});
 let exiting=false;
 app.on('before-quit',event=>{
   if(exiting) return;
   event.preventDefault();exiting=true;app.isQuitting=true;
+  libraryMonitor?.stop();
+  ++playRequest;mediaBreak.cancel();
   fullscreenTransition.cancel();videoScaleTransition.cancel();
   if(state) remember();
   if(mpv){mpv.close();mpv=null;}
-  (state?save():Promise.resolve()).catch(e=>dialog.showErrorBox('Save failed',e.message)).finally(()=>{database?.close();app.quit();});
+  (state?save():Promise.resolve()).catch(e=>dialog.showErrorBox('Save failed',e.message)).finally(async()=>{
+    try{await albumPalettes?.close();await Promise.all([backend?.close(),waveforms?.close()]);}catch(e){dialog.showErrorBox('Library shutdown',e.message);}
+    if(restartRequested){
+      try{
+        process.env.REEL_DATA_DIR=dataDirectory;
+        const args=process.argv.slice(1);
+        // The development launcher prepares updated Rust binaries after their handles close.
+        if(!app.isPackaged&&!args.includes('--mumedia-shortcut'))args.push('--mumedia-shortcut');
+        app.relaunch({args});
+      }catch(e){dialog.showErrorBox('Restart failed',e.message);}
+    }
+    app.quit();
+  });
 });

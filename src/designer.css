@@ -1,0 +1,89 @@
+:root {
+    color-scheme: dark;
+    font-family: "Inter", "Segoe UI", sans-serif;
+    background: #121918;
+    color: #ecefe6;
+}
+
+* { box-sizing: border-box; }
+
+body {
+    margin: 0;
+    height: 100dvh;
+    display: grid;
+    grid-template-rows: auto minmax(0, 1fr);
+}
+
+header {
+    padding: 16px 24px;
+    background: #101213;
+    border-bottom: 1px solid #2a302a;
+}
+
+h1 { margin: 0; font-size: 16px; font-weight: 500; display: inline-block; }
+
+main#animation-stage {
+    min-width: 0;
+    min-height: 0;
+    overflow: auto;
+
+    display: grid;
+    grid-template-rows: minmax(0, 1fr) minmax(0, 1fr) minmax(0, 1fr);
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 4px;
+    transition: grid-template-rows 500ms ease-in-out;
+
+    code {
+        grid-column: 1;
+        min-width: 0;
+        min-height: 0;
+        overflow: auto;
+        white-space: pre-wrap;
+        overflow-wrap: anywhere;
+        padding: 10px;
+        background: #0007;
+        color: #dfe;
+        border-radius: 10px;
+        corner-shape: squircle;
+        border: 1px solid transparent;
+
+        opacity: 0.66;
+        transition: 500ms;
+
+        &:focus {
+            opacity: 1;
+            border: 1px solid green;
+            outline: none;
+        }
+    }
+
+}
+
+main#animation-stage:has(> #html:focus) {
+    grid-template-rows: minmax(0, 2fr) minmax(0, 1fr) minmax(0, 1fr);
+}
+
+main#animation-stage:has(> #css:focus) {
+    grid-template-rows: minmax(0, 1fr) minmax(0, 2fr) minmax(0, 1fr);
+}
+
+main#animation-stage:has(> #js:focus) {
+    grid-template-rows: minmax(0, 1fr) minmax(0, 1fr) minmax(0, 2fr);
+}
+
+@media (prefers-reduced-motion: reduce) {
+    main#animation-stage { transition: none; }
+}
+
+#preview {
+    grid-column: 2;
+    grid-row: 1 / -1;
+    width: 100%;
+    height: 100%;
+    min-width: 0;
+    min-height: 0;
+    border: 0;
+    border-radius: 10px;
+    background: white;
+    color-scheme: light;
+}

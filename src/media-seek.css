@@ -1,0 +1,84 @@
+/* Shadow styles: every part is a stable container, with replaceable contents. */
+:host {
+  display: block;
+  position: relative;
+  width: 100%;
+  height: 16px;
+  min-width: 0;
+  direction: ltr;
+  cursor: pointer;
+  touch-action: none;
+  user-select: none;
+  --seek-playhead-size: 12px;
+}
+:host([hidden]) { display: none; }
+:host([disabled]) { cursor: default; opacity: .5; }
+input {
+  position: absolute;
+  top: 0;
+  left: 0;
+  width: 100%;
+  height: 100%;
+  margin: 0;
+  opacity: 0;
+  pointer-events: none;
+}
+.rail {
+  position: relative;
+  width: calc(100% - 2 * var(--_seek-inset, calc(var(--seek-playhead-size) / 2)));
+  height: 100%;
+  margin-left: var(--_seek-inset, calc(var(--seek-playhead-size) / 2));
+  pointer-events: none;
+}
+seek-track, seek-progress, seek-playhead {
+  display: block;
+  position: absolute;
+  left: 0;
+  top: 50%;
+  box-sizing: border-box;
+}
+
+seek-track {
+  height: 1px;
+}
+seek-progress {
+  height: 3px;
+}
+
+seek-track, seek-progress {
+  width: 100%;
+  translate: 0 -50%;
+  border-radius: 3px;
+}
+seek-track[data-default] {
+  background: var(--seek-track-color, #8888);
+  box-shadow: none;
+}
+seek-progress {
+  transform: scaleX(var(--seek-fraction, 0));
+  transform-origin: left center;
+}
+seek-progress[data-default] { background: var(--seek-progress-color, var(--accent, #bfda98)); }
+seek-playhead {
+  width: var(--seek-playhead-size);
+  height: var(--seek-playhead-size);
+  translate: calc(var(--seek-offset, 0px) - 50%) -50%;
+  transform: scale(.75);
+  transition: transform 250ms ease-in-out;
+}
+seek-playhead[data-default] {
+  border-radius: 50%;
+  background: var(--seek-playhead-color, hsl(78, 72%, 77%));
+  box-shadow: inset 0 0 4px #0006;
+}
+:host(:hover) seek-playhead { transform: scale(1.1); }
+input:focus ~ .rail {
+  outline: 1px var(--seek-focus-outline-style, none) var(--accent, #bfda98);
+  outline-offset: 2px;
+}
+input:focus-visible ~ .rail { outline-style: var(--seek-focus-outline-style, solid); }
+::slotted(*) { display: block; width: 100%; height: 100%; box-sizing: border-box; }
+::slotted([hidden]) { display: none; }
+@media (prefers-reduced-motion: reduce) {
+  seek-playhead { transition: none; }
+}

@@ -1,55 +1,312 @@
 <!doctype html>
-<html lang="en"><head><meta charset="UTF-8"><meta name="viewport" content="width=device-width,initial-scale=1">
-  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' data:; object-src 'none'; base-uri 'none'">
-  <title>µmedia — Your media, together</title>
+<html lang="en">
+
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <meta http-equiv="Content-Security-Policy"
+    content="default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' data: mumedia-art:; object-src 'none'; base-uri 'none'">
+  <title>mediation</title>
+  <link rel="preload" href="assets/fonts/InterVariable.woff2" as="font" type="font/woff2" crossorigin>
+  <link rel="stylesheet" href="fonts.css">
   <link rel="stylesheet" href="style.css">
 </head>
+
 <body>
-<div class="window-drag" aria-hidden="true"></div>
-<div class="window-controls" aria-label="Window controls">
-  <button id="window-minimize" title="Minimize" aria-label="Minimize window">−</button>
-  <button id="window-maximize" title="Maximize" aria-label="Maximize window">□</button>
-  <button id="window-close" title="Close" aria-label="Close window">×</button>
-</div>
-<nav id="searchbar">
-  <input id="search" type="search" placeholder="media" aria-label="Search library">
-</nav>
-<aside class="sidebar">
-  <div class="brand"><span class="brandmark" aria-hidden="true">µ</span>media</div>
-  <div class="eyebrow">YOUR SPACE</div>
-  <nav><button class="nav active" data-view="all"><svg class="nav-icon" aria-hidden="true" focusable="false" fill="currentColor" xmlns="http://www.w3.org/2000/svg" height="24" viewBox="0 -960 960 960" width="24"><path d="M200-520q-24.54 0-42.27-17.73Q140-555.46 140-580v-180q0-24.54 17.73-42.27Q175.46-820 200-820h180q24.54 0 42.27 17.73Q440-784.54 440-760v180q0 24.54-17.73 42.27Q404.54-520 380-520H200Zm0 380q-24.54 0-42.27-17.73Q140-175.46 140-200v-180q0-24.54 17.73-42.27Q175.46-440 200-440h180q24.54 0 42.27 17.73Q440-404.54 440-380v180q0 24.54-17.73 42.27Q404.54-140 380-140H200Zm380-380q-24.54 0-42.27-17.73Q520-555.46 520-580v-180q0-24.54 17.73-42.27Q555.46-820 580-820h180q24.54 0 42.27 17.73Q820-784.54 820-760v180q0 24.54-17.73 42.27Q784.54-520 760-520H580Zm0 380q-24.54 0-42.27-17.73Q520-175.46 520-200v-180q0-24.54 17.73-42.27Q555.46-440 580-440h180q24.54 0 42.27 17.73Q820-404.54 820-380v180q0 24.54-17.73 42.27Q784.54-140 760-140H580ZM200-580h180v-180H200v180Zm380 0h180v-180H580v180Zm0 380h180v-180H580v180Zm-380 0h180v-180H200v180Zm380-380Zm0 200Zm-200 0Zm0-200Z"/></svg> <span>library</span><b id="total">0</b></button>
-  <button class="nav" data-view="music"><i class="nav-icon">🎵</i><span>music</span><b id="music-count">0</b></button>
-  <button class="nav" data-view="video"><i class="nav-icon">📺</i><span>videos</span><b id="video-count">0</b></button>
-  <button class="nav" data-view="game"><i class="nav-icon">🎮</i><span>games</span><b id="game-count">0</b></button>
-  <button class="nav" data-view="favorites"><i class="nav-icon">💛</i><span>favorites</span></button></nav>
-  <div class="folder-heading"><span class="eyebrow">MEDIA FOLDERS</span><b id="folder-count" title="Connected folders">0</b></div>
-  <div id="folders"></div>
-  <div class="sidebar-bottom"><span class="status-dot"></span><span id="engine-status">Checking playback…</span><button id="settings-open" aria-haspopup="dialog" aria-controls="settings-panel">⚙ Settings</button></div>
-</aside>
-<main>
-  <header><div class="breadcrumb">Your space <span>/</span> <strong id="crumb">Library</strong></div><div class="header-actions"><button id="developer-refresh" class="quiet" title="Reload HTML, CSS, and interface scripts from disk" aria-label="Refresh app interface" hidden>↻ Refresh app</button><button id="steam-import" class="quiet" hidden>↻ Import Steam</button><button id="steam-choose" class="quiet" hidden>Choose Steam…</button></div></header>
-  <section class="intro"><div><div class="eyebrow accent">ALL THE THINGS YOU LOVE</div><h1 id="heading">Your library<span>.</span></h1><p id="description">A home for your music, films, and everything in between.</p></div><div class="local-badge"><span class="status-dot"></span> LOCAL & PERSONAL</div></section>
-  <section class="library">
-    <div class="toolbar"><div class="tabs"><button class="tab active" data-view="all">Everything</button><button class="tab" data-view="music">Music</button><button class="tab" data-view="video">Videos</button><button class="tab" data-view="game">Games</button></div><div class="filters"><button>🔎</button><select id="sort" aria-label="Sort library"><option value="title">Name A–Z</option><option value="recent">Recently changed</option></select></div></div>
-    <div class="section-label"><h2 id="section-title">All media</h2><span id="result-count">0 items</span></div>
-    <div id="empty"><div class="empty-icon">▦</div><h2>A little space for your favorites.</h2><p>Add a folder of music or videos.<br>Your files stay right where they are.</p><button id="empty-add" class="primary">＋ Add your first folder</button><small>MP3, FLAC, MP4, MKV, and more · Powered by libmpv</small></div>
-    <div id="grid" class="grid"></div>
-  </section>
-  <div class="footnote">YOUR FILES. YOUR COLLECTION. YOUR OWN LITTLE WORLD.</div>
-</main>
-<aside id="queue-panel" hidden><div class="section-label"><h2>Up next</h2><button id="close-queue" aria-label="Close queue">×</button></div><div id="queue-list"></div></aside>
-<dialog id="settings-panel" aria-labelledby="settings-title">
-  <div class="settings-heading"><h2 id="settings-title">Settings</h2><button id="settings-close" aria-label="Close settings" title="Close settings">×</button></div>
-  <nav class="settings-navigation" aria-label="Settings categories"><button id="settings-library-link" data-settings-view="library" aria-pressed="true" aria-controls="settings-library">Library</button><button id="settings-developer-link" data-settings-view="developer" aria-pressed="false" aria-controls="settings-developer">Developer</button></nav>
-  <section id="settings-library" class="settings-section" aria-labelledby="library-settings-title"><h3 id="library-settings-title">Library</h3><p>Manage the folders in your collection and refresh files from disk.</p><div class="settings-actions"><button id="add" class="primary">＋ Add folders</button><button id="rescan" class="settings-secondary">↻ Rescan library</button></div></section>
-  <section id="settings-developer" class="settings-section" aria-labelledby="developer-settings-title" hidden><h3 id="developer-settings-title">Developer</h3><p>libmpv loads automatically for playback. Choose a custom library or open the transparent canvas for development.</p><div class="settings-playback"><span id="settings-engine-status">Checking playback…</span><button id="engine" class="primary">Choose libmpv</button></div><div class="developer-actions"><button id="developer-canvas-open" class="settings-secondary" title="Open a transparent fullscreen canvas">Developer canvas</button><button id="developer-tools-open" class="settings-secondary">Open developer tools</button></div><label class="settings-toggle" for="developer-refresh-enabled"><input type="checkbox" id="developer-refresh-enabled"><span>Show refresh button<small>Reload the app’s HTML, CSS, and interface scripts after editing. Playback continues.</small></span></label></section>
-  <p id="settings-notice" role="status"></p>
-</dialog>
-<footer class="player">
-  <div class="now"><div class="now-art" id="now-art">♫</div><div><strong id="now-title">Nothing playing yet</strong><span id="now-detail">Find something you love.</span></div></div>
-  <div class="transport"><div class="transport-buttons"><button id="previous" aria-label="Previous">❮</button><button id="play" class="play" aria-label="Play or pause">▶</button><button id="next" aria-label="Next">❯</button></div><div class="timeline"><span id="elapsed">0:00</span><input id="seek" type="range" min="0" max="1" step=".1" value="0" aria-label="Playback position"><span id="duration">0:00</span></div></div>
-  <div class="extras"><button id="show-video" title="Show playback window" aria-label="Show playback window">▣</button><button id="fullscreen" title="Fullscreen video" aria-label="Fullscreen video">⛶</button><button id="subtitles" title="Cycle subtitles" aria-label="Cycle subtitles">CC</button><button id="audio" title="Cycle audio tracks" aria-label="Cycle audio tracks">♫</button><span>♪</span><input id="volume" type="range" min="0" max="100" value="100" aria-label="Volume"><button id="queue-toggle" title="Queue" aria-label="Show queue">☷</button></div>
-</footer>
-<div id="notice" role="status" hidden></div>
-<script src="renderer.js"></script>
-</body></html>
+  <div class="window-drag" aria-hidden="true"></div>
+  <div class="app-controls" aria-label="App controls">
+    <button id="settings-open" aria-label="Settings" aria-haspopup="dialog" aria-controls="settings-panel"><svg class="app-icon settings-icon" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" width="24" height="24" fill="none" stroke="#fffb" stroke-width="1" aria-hidden="true" focusable="false"><path d="M19.14,12.94c0.04-0.3,0.06-0.61,0.06-0.94c0-0.32-0.02-0.64-0.07-0.94l2.03-1.58c0.18-0.14,0.23-0.41,0.12-0.61 l-1.92-3.32c-0.12-0.22-0.37-0.29-0.59-0.22l-2.39,0.96c-0.5-0.38-1.03-0.7-1.62-0.94L14.4,2.81c-0.04-0.24-0.24-0.41-0.48-0.41 h-3.84c-0.24,0-0.43,0.17-0.47,0.41L9.25,5.35C8.66,5.59,8.12,5.92,7.63,6.29L5.24,5.33c-0.22-0.08-0.47,0-0.59,0.22L2.74,8.87 C2.62,9.08,2.66,9.34,2.86,9.48l2.03,1.58C4.84,11.36,4.8,11.69,4.8,12s0.02,0.64,0.07,0.94l-2.03,1.58 c-0.18,0.14-0.23,0.41-0.12,0.61l1.92,3.32c0.12,0.22,0.37,0.29,0.59,0.22l2.39-0.96c0.5,0.38,1.03,0.7,1.62,0.94l0.36,2.54 c0.05,0.24,0.24,0.41,0.48,0.41h3.84c0.24,0,0.44-0.17,0.47-0.41l0.36-2.54c0.59-0.24,1.13-0.56,1.62-0.94l2.39,0.96 c0.22,0.08,0.47,0,0.59-0.22l1.92-3.32c0.12-0.22,0.07-0.47-0.12-0.61L19.14,12.94z M12,15.6c-1.98,0-3.6-1.62-3.6-3.6 s1.62-3.6,3.6-3.6s3.6,1.62,3.6,3.6S13.98,15.6,12,15.6z"/></svg></button>
+    <button id="developer-refresh" class="quiet"
+          title="Reload HTML, CSS, and interface scripts from disk. Ctrl + right-click to restart the app." aria-label="Refresh app interface" hidden><span class="app-icon">↻</span></button>
+    <button id="developer-magic" aria-label="Unload signature" aria-pressed="true"><span class="app-icon" aria-hidden="true">🪄</span></button>
+
+  </div>
+  <div class="window-controls" aria-label="Window controls">
+    <button id="window-minimize" aria-label="Minimize window"><svg class="window-icon" width="12" height="12"
+        viewBox="0 0 12 12" fill="none" stroke="currentColor" stroke-width="1" aria-hidden="true" focusable="false">
+        <path d="M1 6.5h10" />
+      </svg></button>
+    <button id="window-maximize" aria-label="Maximize window"><svg class="window-icon" width="12" height="12"
+        viewBox="0 0 12 12" fill="none" stroke="currentColor" stroke-width="1" aria-hidden="true" focusable="false">
+        <rect class="window-icon-maximize" x="1.5" y="1.5" width="9" height="9" rx=".5" />
+        <path class="window-icon-restore" d="M3.5 3.5v-2h7v7h-2m-7-5h7v7h-7z" />
+      </svg></button>
+    <button id="window-close" aria-label="Close window"><svg class="window-icon" width="12" height="12"
+        viewBox="0 0 12 12" fill="none" stroke="currentColor" stroke-width="1" aria-hidden="true" focusable="false">
+        <path d="m1.5 1.5 9 9m0-9-9 9" />
+      </svg></button>
+  </div>
+  <nav id="searchbar">
+    <input id="search" type="search" aria-label="Search library">
+  </nav>
+  <aside class="sidebar">
+    <div class="brand signature-frame"><button type="button" class="signature-toggle signature-mask" data-signature-brand aria-label="Rainbow signature" aria-pressed="false"><div class="signature-ink" aria-hidden="true"><div class="signature-spectrum"></div></div></button></div>
+    <div class="eyebrow">µrSPACE</div>
+    <nav><button class="nav active" data-view="all"><svg class="nav-icon" aria-hidden="true" focusable="false"
+          fill="currentColor" xmlns="http://www.w3.org/2000/svg" height="24" viewBox="0 -960 960 960" width="24">
+          <path
+            d="M200-520q-24.54 0-42.27-17.73Q140-555.46 140-580v-180q0-24.54 17.73-42.27Q175.46-820 200-820h180q24.54 0 42.27 17.73Q440-784.54 440-760v180q0 24.54-17.73 42.27Q404.54-520 380-520H200Zm0 380q-24.54 0-42.27-17.73Q140-175.46 140-200v-180q0-24.54 17.73-42.27Q175.46-440 200-440h180q24.54 0 42.27 17.73Q440-404.54 440-380v180q0 24.54-17.73 42.27Q404.54-140 380-140H200Zm380-380q-24.54 0-42.27-17.73Q520-555.46 520-580v-180q0-24.54 17.73-42.27Q555.46-820 580-820h180q24.54 0 42.27 17.73Q820-784.54 820-760v180q0 24.54-17.73 42.27Q784.54-520 760-520H580Zm0 380q-24.54 0-42.27-17.73Q520-175.46 520-200v-180q0-24.54 17.73-42.27Q555.46-440 580-440h180q24.54 0 42.27 17.73Q820-404.54 820-380v180q0 24.54-17.73 42.27Q784.54-140 760-140H580ZM200-580h180v-180H200v180Zm380 0h180v-180H580v180Zm0 380h180v-180H580v180Zm-380 0h180v-180H200v180Zm380-380Zm0 200Zm-200 0Zm0-200Z" />
+        </svg> <span>library</span><b id="total">0</b></button>
+      <button class="nav" data-view="music"><i class="nav-icon">🎵</i><span>music</span><b
+          id="music-count">0</b></button>
+      <button class="nav" data-view="video"><i class="nav-icon">📺</i><span>videos</span><b
+          id="video-count">0</b></button>
+      <button class="nav" data-view="game"><i class="nav-icon">🎮</i><span>games</span><b id="game-count">0</b></button>
+      <button class="nav" data-view="favorites"><i class="nav-icon">💛</i><span>favorites</span></button>
+    </nav>
+    <div class="sidebar-bottom"><span class="status-dot"></span><span id="engine-status">Checking
+        playback…</span></div>
+  </aside>
+  <main>
+    <header>
+      <div class="breadcrumb">Your space <span>/</span> <strong id="crumb">Library</strong></div>
+      <div class="header-actions"><button id="steam-import" class="quiet" hidden>↻ Import Steam</button><button id="steam-choose"
+          class="quiet" hidden>Choose Steam…</button></div>
+    </header>
+    <section class="intro">
+      <div>
+        <div class="eyebrow accent">ALL THE THINGS YOU LOVE</div>
+        <h1 id="heading">Your library<span>.</span></h1>
+        <p id="description">A home for your music, films, and everything in between.</p>
+      </div>
+      <div class="local-badge"><span class="status-dot"></span> LOCAL & PERSONAL</div>
+    </section>
+    <section class="library">
+      <div class="toolbar">
+        <div class="tabs"><button class="tab active" data-view="all">Everything</button><button class="tab"
+            data-view="music">Music</button><button class="tab" data-view="video">Videos</button><button class="tab"
+            data-view="game">Games</button></div>
+        <div class="filters"><button id="albums-back" class="quiet" hidden>← All albums</button><select id="sort" aria-label="Sort library">
+            <option value="title">Name A–Z</option>
+            <option value="recent">Recently changed</option>
+          </select></div>
+      </div>
+      <div class="section-label">
+        <h2 id="section-title">All media</h2><span id="result-count">0 items</span>
+      </div>
+      <div id="empty">
+        <div class="empty-icon">▦</div>
+        <h2>A little space for your favorites.</h2>
+        <p>Add a folder of music or videos.<br>Your files stay right where they are.</p><button id="empty-add"
+          class="primary">＋ Add your first folder</button><small>MP3, FLAC, MP4, MKV, and more · Powered by
+          libmpv</small>
+      </div>
+      <div id="grid" class="grid"></div>
+    </section>
+    <div class="footnote">YOUR FILES. YOUR COLLECTION. YOUR OWN LITTLE WORLD.</div>
+  </main>
+  <div class="main-edge-fades" aria-hidden="true"></div>
+  <aside id="album-anchor" class="album-anchor" aria-label="Current album" hidden>
+    <button id="album-anchor-open" class="album-anchor-cover" aria-label="Open current album">
+      <span id="album-anchor-art" class="album-anchor-art" aria-hidden="true">♫</span>
+    </button>
+    <div class="album-anchor-caption"><span class="album-anchor-label">Now playing</span><strong id="album-anchor-title"></strong><span id="album-anchor-artist"></span></div>
+  </aside>
+  <aside id="queue-panel" hidden>
+    <div class="section-label">
+      <h2>Up next</h2><button id="close-queue" aria-label="Close queue">×</button>
+    </div>
+    <div id="queue-list"></div>
+  </aside>
+  <dialog id="settings-panel" aria-labelledby="settings-title">
+    <div class="settings-heading">
+      <h2 id="settings-title">Settings</h2><button id="settings-close" aria-label="Close settings"
+        title="Close settings">×</button>
+    </div>
+    <nav class="settings-navigation" aria-label="Settings categories"><button id="settings-library-link"
+        data-settings-view="library" aria-pressed="true" aria-controls="settings-library">Library</button><button
+        id="settings-music-link" data-settings-view="music" aria-pressed="false"
+        aria-controls="settings-music">Music</button><button id="settings-theme-link" data-settings-view="theme"
+        aria-pressed="false" aria-controls="settings-theme">Theme</button><button id="settings-donation-link"
+        data-settings-view="donation" aria-pressed="false" aria-controls="settings-donation">Donation</button><button
+        id="settings-developer-link" data-settings-view="developer" aria-pressed="false"
+        aria-controls="settings-developer">Developer</button></nav>
+    <section id="settings-library" class="settings-section" aria-labelledby="library-settings-title">
+      <h3 id="library-settings-title">Library</h3>
+      <p>Manage the folders in your collection and refresh files from disk.</p>
+      <div class="settings-actions"><button id="add" class="primary">＋ Add folders</button><button id="rescan"
+          class="settings-secondary">↻ Rescan library</button></div>
+      <div class="folder-heading"><span class="eyebrow">MEDIA FOLDERS</span><b id="folder-count"
+          title="Connected folders">0</b></div>
+      <div id="folders"></div>
+    </section>
+    <section id="settings-music" class="settings-section" aria-labelledby="music-settings-title" hidden>
+      <h3 id="music-settings-title">Music</h3>
+      <p>Customize your album display and playback.</p><label class="settings-toggle"
+        for="music-track-number-padding"><input type="checkbox" id="music-track-number-padding" checked><span>Pad track
+          numbers with zeros<small>Use dimmed leading zeros to align track numbers within each
+            album.</small></span></label>
+      <label class="settings-toggle settings-number" for="music-media-break"><span>Pause between sides or discs<small>Seconds before automatically starting a new vinyl side or CD in the same album. Set to 0 to disable. Play skips the wait.</small></span><input type="number" id="music-media-break" min="0" max="60" step="0.1" value="3" aria-label="Pause between sides or discs in seconds"></label>
+      <label class="settings-toggle" for="music-save-undo-patch"><input type="checkbox" id="music-save-undo-patch"><span>Save undo patches by default<small>When editing file tags, keep a verified binary patch that restores the previous file bytes.</small></span></label>
+      <p id="music-tag-review-status"></p>
+      <div class="settings-actions"><button id="music-review-tags">Review pending tags</button><button id="music-batch-tags">Batch edit music</button></div>
+    </section>
+    <section id="settings-theme" class="settings-section" aria-labelledby="theme-settings-title" hidden>
+      <h3 id="theme-settings-title">Theme</h3>
+      <p>Appearance and color preferences.</p>
+      <section id="cover-palette" class="cover-palette" aria-labelledby="cover-palette-title">
+        <h4 id="cover-palette-title">Current cover palettes</h4>
+        <p class="palette-help">Compare Auto Palette’s Default, Light and Dark selections before assigning colors to controls. Values are selectable CSS OKLCH expressions. Analysis uses the whole cover, resized proportionally to at most 256 × 256 pixels. Some covers yield overlapping or empty selections.</p>
+        <div class="palette-source"><img data-palette-cover alt="Current album cover" hidden><strong data-palette-source>Current album cover</strong></div>
+        <p data-palette-status role="status" aria-live="polite"></p>
+        <div class="palette-comparison">
+          <section class="palette-preview palette-default" aria-label="Default palette"><h5>Default</h5><ul class="palette-swatches" data-palette-default></ul></section>
+          <section class="palette-preview palette-light" aria-label="Light palette"><h5>Light</h5><ul class="palette-swatches" data-palette-light></ul></section>
+          <section class="palette-preview palette-dark" aria-label="Dark palette"><h5>Dark</h5><ul class="palette-swatches" data-palette-dark></ul></section>
+        </div>
+        <p class="palette-details" data-palette-details></p>
+      </section>
+    </section>
+    <section id="settings-donation" class="settings-section" aria-labelledby="donation-settings-title" hidden>
+      <h3 id="donation-settings-title">Donation</h3>
+      <p>Support the continued development of µmedia.</p>
+      <p>Donation options are coming soon.</p>
+    </section>
+    <section id="settings-developer" class="settings-section" aria-labelledby="developer-settings-title" hidden>
+      <h3 id="developer-settings-title">Developer</h3>
+      <p>libmpv loads automatically for playback. Choose a custom library or open the transparent canvas for
+        development.</p>
+      <div class="settings-playback"><span id="settings-engine-status">Checking playback…</span><button id="engine"
+          class="primary">Choose libmpv</button></div>
+      <div class="developer-actions"><button id="developer-canvas-open" class="settings-secondary"
+          title="Open a transparent fullscreen canvas">Developer canvas</button><button id="developer-tools-open"
+          class="settings-secondary">Open developer tools</button><button id="developer-designer-open"
+          class="settings-secondary">Animation Designer</button></div><label class="settings-toggle"
+        for="developer-refresh-enabled"><input type="checkbox" id="developer-refresh-enabled"><span>Developer
+          mode<small>Show Refresh app and enable F12 to open or focus developer tools. Interface refreshes keep playback
+            running.</small></span></label>
+      <label class="settings-toggle" for="developer-interface-font"><span>Interface font<small>SF Pro uses your locally installed font. Inter is bundled with the app.</small></span>
+        <select id="developer-interface-font"><option value="inter">Inter</option><option value="sf-pro">SF Pro</option></select>
+      </label>
+      <label class="settings-toggle" for="developer-force-srgb"><input type="checkbox" id="developer-force-srgb" checked><span>Force sRGB<small>Disable to use automatic display color management. Changes apply after restarting the app.</small><small id="developer-force-srgb-status" aria-live="polite">Current output: forced sRGB.</small></span></label>
+      <label class="settings-toggle" for="developer-magic-action"><span>Magic wand action<small>Choose what the 🪄 button does.</small></span>
+        <select id="developer-magic-action"><option value="signature-loading">Toggle signature loading</option><option value="none">No action</option></select>
+      </label>
+    </section>
+    <p id="settings-notice" role="status"></p>
+  </dialog>
+  <footer class="player">
+    <media-seek id="seek" min="0" max="1" step="any"
+      value="0" aria-label="Playback position"></media-seek>
+    <div class="now">
+      <div class="now-art" id="now-art">♫</div>
+      <div><strong id="now-title">Nothing playing yet</strong><span id="now-detail">Find something you love.</span>
+      </div>
+    </div>
+    <div class="transport">
+      <div class="transport-buttons"><button id="previous" aria-label="Previous">❮</button><button id="play"
+          class="play" aria-label="Play" data-playback-state="paused"><svg class="play-icon" viewBox="0 0 24 24"
+            aria-hidden="true" focusable="false">
+            <g transform="translate(1.875 1.875) scale(0.84375)">
+              <path d="M8 4 L8 4 L20 12 L8 12 L8 12 Z" />
+              <path d="M8 12 L8 12 L20 12 L8 20 L8 20 Z" />
+            </g>
+          </svg><svg class="play-smile" viewBox="0 0 24 24" aria-hidden="true" focusable="false">
+            <path data-color="red" stroke="#ef3340" d="M6.442733 18.754718 A8 8 0 0 0 17.557267 18.754718"
+              pathLength="1" />
+            <path data-color="orange" stroke="#ff8c00" d="M6.727543 18.459789 A7.59 7.59 0 0 0 17.272457 18.459789"
+              pathLength="1" />
+            <path data-color="yellow" stroke="#ffed00" d="M7.012353 18.16486 A7.18 7.18 0 0 0 16.987647 18.16486"
+              pathLength="1" />
+            <path data-color="green" stroke="#00a651" d="M7.297163 17.86993 A6.77 6.77 0 0 0 16.702837 17.86993"
+              pathLength="1" />
+            <path data-color="blue" stroke="#1685ff" d="M7.581973 17.575001 A6.36 6.36 0 0 0 16.418027 17.575001"
+              pathLength="1" />
+            <path data-color="indigo" stroke="#4b2e83" d="M7.866783 17.280072 A5.95 5.95 0 0 0 16.133217 17.280072"
+              pathLength="1" />
+            <path data-color="violet" stroke="#9b30ff" d="M8.151593 16.985142 A5.54 5.54 0 0 0 15.848407 16.985142"
+              pathLength="1" />
+          </svg></button><button id="next" aria-label="Next">❯</button></div>
+      <div class="timeline"><span id="elapsed">0:00</span><span id="duration">0:00</span></div>
+    </div>
+    <div class="extras"><button id="show-video" title="Show playback window"
+        aria-label="Show playback window">▣</button><button id="fullscreen" title="Fullscreen video"
+        aria-label="Fullscreen video">⛶</button><button id="subtitles" title="Cycle subtitles"
+        aria-label="Cycle subtitles">CC</button><button id="audio" title="Cycle audio tracks"
+        aria-label="Cycle audio tracks">♫</button><div id="volume"><label for="volume-control"><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" height="22px" width="22px" fill="#e3e3e3"><path d="M7,15V9h4l5-5V20l-5-5H7Z"/></svg></label>
+        <div class="volume-slider">
+          <svg id="volume-meter" viewBox="0 0 100 22" aria-hidden="true" focusable="false">
+            <defs>
+              <linearGradient id="volume-meter-fade-gradient" gradientUnits="userSpaceOnUse" x1="0" y1="0" x2="50" y2="0" spreadMethod="pad">
+                <stop offset="0" stop-color="white" stop-opacity="0.1" />
+                <stop offset="1" stop-color="white" stop-opacity="1" />
+              </linearGradient>
+              <mask id="volume-meter-fade" maskUnits="userSpaceOnUse" x="0" y="0" width="100" height="22" mask-type="alpha">
+                <rect width="100" height="22" fill="url(#volume-meter-fade-gradient)" />
+              </mask>
+            </defs>
+            <g mask="url(#volume-meter-fade)">
+              <path id="volume-meter-track" />
+              <path id="volume-meter-fill" />
+            </g>
+            <circle id="volume-meter-knob" />
+          </svg>
+          <input id="volume-control" type="range" min="0" max="100" value="100" aria-label="Volume">
+        </div>
+      </div><button id="queue-toggle" title="Queue" aria-label="Show queue">☷</button></div>
+  </footer>
+  <dialog id="tag-editor" aria-labelledby="tag-editor-title">
+    <form id="tag-editor-form">
+      <div class="settings-heading"><h2 id="tag-editor-title">Edit tags</h2><button type="button" id="tag-editor-close" aria-label="Close tag editor">×</button></div>
+      <p id="tag-editor-path"></p>
+      <p class="tag-editor-help">Changes are written to this audio file. Saving records the engine version and file hash, then makes the file read-only. µmedia can edit its own protected files. Blank disc/side fields may inherit from the folder name.</p>
+      <fieldset id="tag-editor-fields" class="tag-fields">
+        <label>Title<input data-tag="title" maxlength="2048"></label>
+        <label>Artist<input data-tag="artist" maxlength="2048"></label>
+        <label>Album<input data-tag="album" maxlength="2048"></label>
+        <label>Album artist<input data-tag="albumArtist" maxlength="2048"></label>
+        <label>Genre<input data-tag="genre" maxlength="2048"></label>
+        <label>Year<input data-tag="year" type="number" min="1" max="9999" step="1"></label>
+        <label>Track number<input data-tag="trackNumber" type="number" min="1" max="4294967295" step="1"></label>
+        <label>Total tracks<input data-tag="trackTotal" type="number" min="1" max="4294967295" step="1"></label>
+        <label>Disc number<input data-tag="discNumber" type="number" min="1" max="4294967295" step="1"></label>
+        <label>Total discs<input data-tag="discTotal" type="number" min="1" max="4294967295" step="1"></label>
+        <label>Vinyl side<input data-tag="vinylSide" maxlength="1" pattern="[A-Za-z]" placeholder="A–Z"></label>
+      </fieldset>
+      <section id="tag-editor-artwork" class="tag-artwork" aria-label="Embedded album art"></section>
+      <label class="settings-toggle" for="tag-editor-undo"><input type="checkbox" id="tag-editor-undo"><span>Save an undo patch<small>Verify byte-for-byte restoration before committing this edit. Uses temporary disk space; the patch may be large.</small></span></label>
+      <div class="tag-restore"><label for="tag-editor-patches">Available undo patches for this exact file</label><small>Each patch restores the whole file to before that save. Undo multiple edits newest first.</small><select id="tag-editor-patches" aria-label="Undo patch"></select><button type="button" id="tag-editor-restore">Restore original bytes</button><button type="button" id="tag-editor-folder" class="quiet">Open patch folder</button></div>
+      <p id="tag-editor-status" role="status" aria-live="polite"></p>
+      <p id="tag-editor-error" role="alert"></p>
+      <div class="tag-editor-actions"><button type="submit" id="tag-editor-save">Save tags</button></div>
+    </form>
+  </dialog>
+  <dialog id="batch-tags" aria-labelledby="batch-tags-title">
+    <form id="batch-tags-form">
+      <div class="settings-heading"><h2 id="batch-tags-title">Review and edit music tags</h2><button type="button" id="batch-tags-close" aria-label="Close batch editor">×</button></div>
+      <p class="tag-editor-help">Select files, then choose Keep, Set, or Clear for each field. Keep preserves each file’s own value. Saving also approves unchanged files, records the engine version and SHA-256, and makes them read-only. No files change until you save.</p>
+      <div class="batch-tag-selection"><label><input type="checkbox" id="batch-tags-all"> Select all files</label><span id="batch-tags-count"></span></div>
+      <p class="batch-tag-hint">Folder groups contain only files in this batch; checkboxes include subfolders. Loading another folder or adding files resets fields to Keep. Saving applies to all checked files across folders.</p>
+      <div class="batch-tag-browser">
+        <nav class="batch-tag-folders" aria-label="Batch folders"><button type="button" id="batch-tags-all-folders">All folders</button><div id="batch-tags-folders"></div></nav>
+        <section class="batch-tag-folder-files" aria-label="Files in selected folder">
+          <div class="batch-tag-folder-heading"><strong id="batch-tags-folder-path"></strong><small id="batch-tags-folder-count"></small><button type="button" id="batch-tags-only-folder" hidden>Select only this folder</button></div>
+          <div id="batch-tags-files" aria-label="Files to edit"></div>
+          <div class="batch-tag-pages"><button type="button" id="batch-tags-previous">Previous</button><span id="batch-tags-page"></span><button type="button" id="batch-tags-next">Next</button></div>
+        </section>
+      </div>
+      <fieldset id="batch-tags-fields" class="tag-fields"></fieldset>
+      <section id="batch-tags-artwork" class="tag-artwork" aria-label="Embedded album art"></section>
+      <label class="settings-toggle"><input type="checkbox" id="batch-tags-undo"><span>Save undo patches<small>A separate verified patch for each file whose tags change.</small></span></label>
+      <p id="batch-tags-status" role="status" aria-live="polite"></p><p id="batch-tags-error" role="alert"></p>
+      <div class="tag-editor-actions"><button type="button" id="batch-tags-stop" hidden>Stop after current file</button><button type="submit" id="batch-tags-save">Save selected and protect</button></div>
+    </form>
+  </dialog>
+  <div id="notice" role="status" hidden></div>
+  <script src="../node_modules/animejs/dist/bundles/anime.umd.min.js"></script>
+  <script src="play-pause.js"></script>
+  <script src="grid-reflow.js"></script>
+  <script src="search-transition.js"></script>
+  <script src="playback-shortcuts.js"></script>
+  <script src="media-seek.js"></script>
+  <script src="waveform-seek.js"></script>
+  <script src="cover-palette.js"></script>
+  <!-- Centered artwork experiment paused: <script src="album-anchor.js"></script> -->
+  <script src="tag-artwork.js"></script>
+  <script src="tag-editor.js"></script>
+  <script src="batch-tag-editor.js"></script>
+  <script src="renderer.js"></script>
+  <script src="signatures.js"></script>
+</body>
+
+</html>
