@@ -7,6 +7,7 @@ const {JSDOM}=require('jsdom');
 function loadRenderer(window){
   window.eval(fs.readFileSync(path.join(__dirname,'../src/media-seek.js'),'utf8'));
   window.eval(fs.readFileSync(path.join(__dirname,'../src/waveform-seek.js'),'utf8'));
+  window.eval(fs.readFileSync(path.join(__dirname,'../src/cover-palette.js'),'utf8'));
   window.eval(fs.readFileSync(path.join(__dirname,'../src/tag-artwork.js'),'utf8'));
   window.eval(fs.readFileSync(path.join(__dirname,'../src/tag-editor.js'),'utf8'));
   window.eval(fs.readFileSync(path.join(__dirname,'../src/batch-tag-editor.js'),'utf8'));
@@ -42,6 +43,9 @@ test('renderer imports a library, searches, favorites, starts queue and updates 
     play:async(id,ids)=>{calls.push([id,ids]);return {...data,current:id,queue:ids,index:ids.indexOf(id)};},
     favorite:async id=>({...data,favorites:[id]}),control:async()=>data,addFolders:async()=>data,scan:async()=>data,chooseEngine:async()=>({...data,engine:true}),removeFolder:async()=>data};
   const playIcon=loadRenderer(window);
+  assert.ok(Array.isArray(window.paletteTweaks.default));
+  assert.equal(typeof window.paletteTweaks.apply,'function');
+  assert.equal(typeof window.paletteTweaks.reset,'function');
   const flush=()=>new Promise(r=>setImmediate(r));
   await flush();
   const document=window.document;

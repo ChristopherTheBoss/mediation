@@ -1,5 +1,5 @@
 
-const {app,BrowserWindow,BaseWindow,ipcMain,dialog,Menu,shell,systemPreferences,protocol,nativeImage}=require('electron');
+const {app,BrowserWindow,BaseWindow,ipcMain,dialog,Menu,shell,systemPreferences,protocol,nativeImage,powerMonitor}=require('electron');
 const path=require('node:path');
 const {createColorProfilePreference}=require('./color-profile.cjs');
 const {AlbumArtwork}=require('./artwork.cjs');
@@ -23,6 +23,7 @@ const {attachResizeBorder}=require('./resize-border.cjs');
 const {LibraryBackend}=require('./backend.cjs');
 const {createLibraryMonitor}=require('./library-monitor.cjs');
 const {WaveformWorker}=require('./waveform-worker.cjs');
+const {AlbumPalettes}=require('./album-palettes.cjs');
 const appId=value=>typeof value==='string'&&/^[1-9]\d{0,9}$/.test(value)&&Number(value)<=4294967295?value:null;
 const {Mpv,findMpvLibrary}=require('./mpv.cjs');
 const {createVideoSurface}=require('./video-surface.cjs');
@@ -37,6 +38,7 @@ const videoScaleTransition=createVideoScaleTransition();
 let defaultAccentColor=null,borderAccentColor=null;
 let artwork;
 let waveforms;
+let albumPalettes;
 let libraryMonitor;
 let acceptedLibrarySequence=0;
 let win,video,mpv,state,items=[],queue=[],index=-1,last={},backend,backendSettings={},backendHasIndex=false,saveChain=Promise.resolve(),scanPromise;
@@ -46,6 +48,7 @@ const mediaBreak=createMediaBreak({advance:next=>playAt(next,{reason:'queue-ende
 function send(channel,data){if(win && !win.isDestroyed()) win.webContents.send(channel,data);}
 function sendPlayback(){send('playback',{...last,current:queue[index]||null,index,queue,intermission:mediaBreak.pending});}
 function save(){const value=JSON.parse(JSON.stringify({positions:state.positions,positionSavedAt:state.positionSavedAt||{},dll:state.dll}));saveChain=saveChain.catch(()=>{}).then(()=>backend.call('playback.save',value));return saveChain;}
+async function saveForPlayback(){try{await save();}catch(e){send('notice','Could not save playback position: '+e.message);}}
 function snapshot(){return {items,folders:state.folders,favorites:state.favorites,positions:state.positions,queue,index,current:queue[index]||null,engine:!!mpv,engineAvailable:process.platform==='win32'&&!!findMpvLibrary(state.dll),developerRefreshEnabled:backendSettings.developer_refresh_button==='1',forceSrgbEnabled:colorProfile.enabled,forceSrgbActive:colorProfile.active,musicTrackNumberPadding:backendSettings.music_pad_track_numbers!=='0',musicMediaBreakMs:mediaBreakDuration(backendSettings),musicSaveUndoPatch:backendSettings.music_save_undo_patch==='1',steamSource:backendSettings.steam_source||''};}
 function remember(){rememberPosition(state,items.find(item=>item.id===queue[index]),last);}
 function acceptLibrary(value){
@@ -155,7 +158,7 @@ async function playAt(next,{fullscreen=false,reason='selected',startAt}={}){
   const request=++playRequest;mediaBreak.cancel();
   const item=items.find(x=>x.id===queue[next]);
   if(!item || item.kind==='game') throw new Error('This file is no longer in the library. Rescan your folders.');
-  remember();await save();if(request!==playRequest||app.isQuitting)return snapshot();engine();
+  remember();await saveForPlayback();if(request!==playRequest||app.isQuitting)return snapshot();engine();
   const resume=playbackStartPosition(state,item,{reason,startAt});
   const startFullscreen=fullscreen&&item.kind==='video';
   const load=()=>{
@@ -180,7 +183,7 @@ function handle(name,fn){ipcMain.handle(name,async(event,...args)=>{
 });}
 app.whenReady().then(async()=>{
   try{
-    backend=new LibraryBackend(app.getPath('userData'),{watchFolders:process.platform==='win32'});
+    backend=new LibraryBackend(app.getPath('userData'),{watchFolders:process.platform==='win32',autoRestart:true,powerMonitor});
     libraryMonitor=createLibraryMonitor({
       reconcile:params=>backend.call('library.reconcile',params),
       publish:publishLibrary,
@@ -188,10 +191,12 @@ app.whenReady().then(async()=>{
     });
     backend.on('library-change',change=>libraryMonitor.changed(change));
     backend.on('failure',message=>send('notice',message));
+    backend.on('recovered',value=>{if(!app.isQuitting)publishLibrary(value);});
     acceptLibrary(await backend.initialize());
   }catch(e){dialog.showErrorBox('µmedia library',e.message);app.quit();return;}
   artwork=new AlbumArtwork(dataDirectory,{inspect:data=>nativeImage.createFromBuffer(data).getSize(),embedded:id=>backend.call('artwork.embedded',{id})});
-  waveforms=new WaveformWorker(dataDirectory);
+  waveforms=new WaveformWorker(dataDirectory,{powerMonitor});
+  albumPalettes=new AlbumPalettes(asset=>backend.call('palette.generate',{asset},60000));
   protocol.handle('mumedia-art',request=>artwork.response(request.url));
   Menu.setApplicationMenu(null);
   win=new BrowserWindow({icon:windowIcon,frame:false,width:1340,height:880,minWidth:960,minHeight:650,title:'µmedia',backgroundColor:'#101311',webPreferences:{preload:path.join(__dirname,'preload.cjs'),contextIsolation:true,nodeIntegration:false,sandbox:true}});
@@ -281,6 +286,11 @@ app.whenReady().then(async()=>{
     const error=await shell.openPath(folder);if(error)throw new Error(error);return {opened:true};
   });
   handle('artwork:get',id=>artwork.resolve(items.find(item=>item.id===id),items));
+  handle('artwork:palette',async id=>{
+    const item=items.find(item=>item.id===id&&item.kind==='music');
+    if(!item)throw new Error('Unknown music item');
+    return albumPalettes.get(await artwork.resolve(item,items));
+  });
   handle('waveform:get',id=>{
     if(typeof id!=='string'||!items.some(item=>item.id===id&&item.kind==='music'))throw new Error('Unknown music item');
     return waveforms.get(id);
@@ -316,7 +326,7 @@ app.whenReady().then(async()=>{
     ++playRequest;mediaBreak.cancel();
     if(fullscreenTransition.isRunning()){fullscreenTransition.cancel();await fullscreenTransition.wait();}
     if(videoScaleTransition.isRunning()){videoScaleTransition.cancel();await videoScaleTransition.wait();}
-    engine();remember();await save();queue=next;index=-1;return playAt(queue.indexOf(id),{fullscreen:true});
+    engine();remember();await saveForPlayback();queue=next;index=-1;return playAt(queue.indexOf(id),{fullscreen:true});
   });
   handle('player:control',async(action,value)=>{
     if(!mpv) throw new Error('Play a file first, or choose libmpv to enable playback.');
@@ -355,7 +365,7 @@ app.on('before-quit',event=>{
   if(state) remember();
   if(mpv){mpv.close();mpv=null;}
   (state?save():Promise.resolve()).catch(e=>dialog.showErrorBox('Save failed',e.message)).finally(async()=>{
-    try{await Promise.all([backend?.close(),waveforms?.close()]);}catch(e){dialog.showErrorBox('Library shutdown',e.message);}
+    try{await albumPalettes?.close();await Promise.all([backend?.close(),waveforms?.close()]);}catch(e){dialog.showErrorBox('Library shutdown',e.message);}
     if(restartRequested){
       try{
         process.env.REEL_DATA_DIR=dataDirectory;

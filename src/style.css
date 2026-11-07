@@ -8,6 +8,8 @@
     --sidebar: oklch(18% 0.00777 326);
     --player: oklch(18% 0.00777 284);
 
+    --color-top: color-mix(in oklch, var(--bg), var(--sidebar));
+
     /*#171c18*/
     --panel: #101213;
     /*#161a17;*/
@@ -109,7 +111,7 @@ nav#searchbar {
     top: 0;
     width: 100%;
     height: 42px;
-    background: linear-gradient(to bottom, #111616, transparent);
+    background: linear-gradient(to bottom, var(--color-top), transparent);
     /*average of --bg and --sidebar*/
 
     input {
@@ -479,6 +481,45 @@ main {
     header, .intro, .toolbar, .footnote {
         display: none;
     }
+}
+
+/* Shares main's viewport grid cell, so the fades stay put while main scrolls. */
+.main-edge-fades {
+    --main-edge-height: 48px;
+    --main-edge-blur: 8px;
+    grid-row: 2;
+    grid-column: 2;
+    display: grid;
+    position: relative;
+    z-index: 2;
+    min-width: 0;
+    min-height: 0;
+    max-width: 1900px;
+    /* Leave the 10px scrollbar and its scrolling feedback unobscured. */
+    padding-right: 10px;
+    pointer-events: none;
+}
+
+.main-edge-fades::before,
+.main-edge-fades::after {
+    content: "";
+    grid-area: 1 / 1;
+    width: 100%;
+    height: min(var(--main-edge-height), 50%);
+    background: linear-gradient(var(--main-edge-direction), var(--bg), transparent);
+    backdrop-filter: blur(var(--main-edge-blur));
+    mask-image: linear-gradient(var(--main-edge-direction), black, transparent);
+    pointer-events: none;
+}
+
+.main-edge-fades::before {
+    --main-edge-direction: to bottom;
+    align-self: start;
+}
+
+.main-edge-fades::after {
+    --main-edge-direction: to top;
+    align-self: end;
 }
 
 header {
@@ -1141,7 +1182,7 @@ input[type=range] {
 
 #seek[data-waveform-state="ready"] {
     --waveform-height: 24px;
-    --waveform-rest-scale: .5;
+    --waveform-rest-scale: .42;
     height: var(--waveform-height);
     top: calc(var(--waveform-height) / -2);
 }
@@ -1155,9 +1196,24 @@ input[type=range] {
     transform: none;
     clip-path: inset(0 calc(100% - var(--seek-position, 0%)) 0 0);
 }
-#seek > seek-track.waveform { color: var(--seek-waveform-color, #8888); }
-#seek > seek-progress.waveform { color: var(--seek-progress-color, var(--accent)); }
+#seek > seek-progress.waveform {
+    color: var(--seek-progress-color, var(--accent));
+    svg {
+        transform: scaleY(0.42);
+        filter: blur(2px);
+        background: #6664;
+    }
+}
+#seek > seek-track.waveform {
+    color: var(--seek-waveform-color, #8884);
+    svg {
+        transform: scaleY(0.33);
+        filter: blur(4px);
+        background: #4444;
+    }
+}
 #seek .waveform svg {
+    border-radius: 5px;
     display: block;
     width: 100%;
     height: 100%;
@@ -1777,6 +1833,25 @@ input[type=range] {
 #settings-developer #developer-canvas-open {
     margin-top: 20px
 }
+
+.cover-palette { margin-top: 24px; }
+.cover-palette h4 { margin: 0 0 12px; }
+.palette-help, .palette-details { color: var(--muted); font-size: 12px; line-height: 1.6; }
+.palette-source { display: flex; align-items: center; gap: 14px; margin: 18px 0; }
+.palette-source img { width: 64px; height: 64px; object-fit: contain; border-radius: 5px; }
+.palette-source img[hidden] { display: none; }
+.palette-comparison { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; }
+.palette-preview { padding: 14px; border-radius: 8px; }
+.palette-preview h5 { margin: 0 0 12px; font-size: 13px; }
+.palette-default { grid-column: 1 / -1; background: var(--bg); color: var(--text); border: 1px solid var(--line); }
+.palette-default .palette-swatches { grid-template-columns: repeat(4, minmax(0, 1fr)); }
+.palette-light { background: #f2f2ed; color: #222720; }
+.palette-dark { background: #121713; color: #ecefe6; }
+.palette-swatches { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px 6px; list-style: none; padding: 0; margin: 0; }
+.palette-color { display: block; height: 44px; border: 1px solid #8886; border-radius: 4px; margin-bottom: 5px; }
+.palette-swatches li { min-width: 0; }
+.palette-swatches code { display: block; font-size: 10px; line-height: 1.5; overflow-wrap: anywhere; user-select: text; }
+.palette-empty { grid-column: 1 / -1; font-size: 12px; opacity: .7; }
 
 .developer-actions {
     display: flex;

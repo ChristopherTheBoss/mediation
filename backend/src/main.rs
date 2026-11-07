@@ -8,7 +8,8 @@ use serde_json::{Value, json};
 use std::{
     io::{self, BufRead, Read, Write},
     path::PathBuf,
-    sync::{Arc, Mutex},
+    sync::{Arc, Mutex, mpsc},
+    thread,
 };
 
 const MAX_REQUEST_BYTES: u64 = 16 * 1024 * 1024;
@@ -33,6 +34,54 @@ struct Request {
     params: Value,
 }
 
+struct PaletteJobs {
+    sender: Option<mpsc::SyncSender<Request>>,
+    thread: Option<thread::JoinHandle<()>>,
+}
+
+impl PaletteJobs {
+    fn start(directory: PathBuf, output: Output) -> Result<Self> {
+        // One active extraction plus one waiting request bounds work and memory.
+        let (sender, receiver) = mpsc::sync_channel::<Request>(1);
+        let thread = thread::Builder::new()
+            .name("album-palettes".into())
+            .spawn(move || {
+                for request in receiver {
+                    let result = std::panic::catch_unwind(|| {
+                        mumedia_library::cover_palette::request(
+                            &directory.join("artwork"),
+                            &directory.join("palettes"),
+                            request.params,
+                        )
+                    })
+                    .unwrap_or_else(|_| Err(anyhow::anyhow!("Palette extraction failed")));
+                    let response = match result {
+                        Ok(value) => json!({"id":request.id,"ok":true,"value":value}),
+                        Err(error) => {
+                            json!({"id":request.id,"ok":false,"error":format!("{error:#}")})
+                        }
+                    };
+                    if send(&output, &response).is_err() {
+                        break;
+                    }
+                }
+            })?;
+        Ok(Self {
+            sender: Some(sender),
+            thread: Some(thread),
+        })
+    }
+}
+
+impl Drop for PaletteJobs {
+    fn drop(&mut self) {
+        self.sender.take();
+        if let Some(thread) = self.thread.take() {
+            let _ = thread.join();
+        }
+    }
+}
+
 fn run() -> Result<()> {
     let mut arguments = std::env::args_os().skip(1);
     if arguments.next().as_deref() != Some(std::ffi::OsStr::new("--data-dir")) {
@@ -48,6 +97,7 @@ fn run() -> Result<()> {
     let stdin = io::stdin();
     let mut input = stdin.lock();
     let output = Arc::new(Mutex::new(io::stdout()));
+    let palettes = PaletteJobs::start(directory.clone(), output.clone())?;
     let mut folders = service.store.state()?.folders;
     let watcher = if watch_folders {
         let events = output.clone();
@@ -79,6 +129,18 @@ fn run() -> Result<()> {
             continue;
         }
         let (response, shutdown) = match serde_json::from_slice::<Request>(&line) {
+            Ok(request) if request.method == "palette.generate" => {
+                if let Err(error) = palettes.sender.as_ref().unwrap().try_send(request) {
+                    let (mpsc::TrySendError::Full(request)
+                    | mpsc::TrySendError::Disconnected(request)) = error;
+                    send(
+                        &output,
+                        &json!({"id":request.id,"ok":false,"error":"Palette worker is busy or unavailable"}),
+                    )?;
+                }
+                // SQLite and playback requests remain on this thread and do not wait for image analysis.
+                continue;
+            }
             Ok(request) => {
                 let result = service.dispatch(&request.method, request.params);
                 let shutdown = request.method == "shutdown" && result.is_ok();

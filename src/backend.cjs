@@ -15,23 +15,34 @@ function backendExecutable(){
 // Each request has an ID so several Electron actions can safely await the same process.
 // Rust serializes storage operations; no network port or renderer filesystem access is needed.
 class LibraryBackend extends EventEmitter{
-  constructor(directory,{executable=backendExecutable(),timeoutMs=120000,watchFolders=false}={}){
+  constructor(directory,{executable=backendExecutable(),timeoutMs=120000,watchFolders=false,autoRestart=false,powerMonitor,spawnProcess=spawn}={}){
     super();
     this.pending=new Map();this.nextId=1;this.buffer='';this.stderr='';this.failure=null;this.closing=false;
     this.timeoutMs=timeoutMs;
+    this.directory=directory;this.executable=executable;this.watchFolders=watchFolders;
+    this.autoRestart=autoRestart;this.spawnProcess=spawnProcess;this.suspended=false;
     this.responseSequences=new WeakMap();
-    this.child=spawn(executable,['--data-dir',directory,...(watchFolders?['--watch-folders']:[])],{cwd:path.resolve(__dirname,'..'),windowsHide:true,stdio:['pipe','pipe','pipe']});
-    this.closed=new Promise(resolve=>this.child.once('close',(code,signal)=>{
+    this.powerMonitor=powerMonitor;
+    this.onSuspend=()=>this.suspendTimeouts();this.onResume=()=>this.resumeTimeouts();
+    powerMonitor?.on('suspend',this.onSuspend);powerMonitor?.on('resume',this.onResume);
+    this.start();
+  }
+  start(){
+    this.failure=null;this.exited=false;this.buffer='';this.stderr='';
+    const child=this.child=this.spawnProcess(this.executable,['--data-dir',this.directory,...(this.watchFolders?['--watch-folders']:[])],{cwd:path.resolve(__dirname,'..'),windowsHide:true,stdio:['pipe','pipe','pipe']});
+    this.closed=new Promise(resolve=>child.once('close',(code,signal)=>{
+      if(this.child!==child){resolve();return;}
       this.exited=true;
       if(!this.closing||this.pending.size)this.fail(new Error('Rust library backend stopped ('+(signal||code)+'). '+this.stderr.trim()));
       resolve();
     }));
-    this.child.on('error',error=>this.fail(new Error('Could not start Rust library backend: '+error.message)));
-    this.child.stdin.on('error',error=>this.fail(new Error('Rust library connection failed: '+error.message)));
-    this.child.stdout.setEncoding('utf8');
-    this.child.stderr.setEncoding('utf8');
-    this.child.stderr.on('data',chunk=>{this.stderr=(this.stderr+chunk).slice(-8192);});
-    this.child.stdout.on('data',chunk=>{
+    child.on('error',error=>{if(this.child===child)this.fail(new Error('Could not start Rust library backend: '+error.message));});
+    child.stdin.on('error',error=>{if(this.child===child)this.fail(new Error('Rust library connection failed: '+error.message));});
+    child.stdout.setEncoding('utf8');
+    child.stderr.setEncoding('utf8');
+    child.stderr.on('data',chunk=>{if(this.child===child)this.stderr=(this.stderr+chunk).slice(-8192);});
+    child.stdout.on('data',chunk=>{
+      if(this.child!==child||this.failure)return;
       this.buffer+=chunk;
       if(this.buffer.length>64*1024*1024){this.fail(new Error('Rust backend response is too large'));this.child.kill();return;}
       let end;
@@ -58,6 +69,30 @@ class LibraryBackend extends EventEmitter{
       }
     });
   }
+  armTimeout(request,delay=request.remainingMs){
+    clearTimeout(request.timer);request.remainingMs=delay;
+    if(this.suspended)return;
+    request.deadline=Date.now()+delay;
+    request.timer=setTimeout(()=>{
+      if(this.suspended||this.pending.get(request.id)!==request)return;
+      this.fail(new Error('Rust library operation timed out: '+request.method));
+      this.child.kill();
+    },delay);
+  }
+  suspendTimeouts(){
+    if(this.suspended)return;
+    this.suspended=true;
+    for(const request of this.pending.values()){
+      request.remainingMs=Math.max(0,request.deadline-Date.now());
+      clearTimeout(request.timer);
+    }
+  }
+  resumeTimeouts(){
+    if(!this.suspended)return;
+    this.suspended=false;
+    // Let queued pipe responses and storage devices settle after waking.
+    for(const request of this.pending.values())this.armTimeout(request,Math.max(request.remainingMs,5000));
+  }
   fail(error){
     if(this.failure)return;
     this.failure=error;
@@ -67,6 +102,27 @@ class LibraryBackend extends EventEmitter{
   }
   sequenceOf(value){return value&&typeof value==='object'?this.responseSequences.get(value)||0:0;}
   call(method,params={},timeoutMs=this.timeoutMs){
+    if(!this.closing&&(this.recovery||(this.failure&&this.autoRestart)))return this.recover().then(()=>this.request(method,params,timeoutMs));
+    return this.request(method,params,timeoutMs);
+  }
+  recover(){
+    if(this.recovery)return this.recovery;
+    // Never replay a failed write: its result may already have reached disk.
+    // Only subsequent requests use the replacement process.
+    this.recovery=(async()=>{
+      this.child.kill();await this.closed;
+      if(this.closing)throw new Error('Rust library backend is shutting down');
+      this.start();
+      const value=await this.request('library.get');
+      if(value.protocolVersion!==1){
+        const error=new Error('Unsupported Rust library backend version. Rebuild the backend.');
+        this.fail(error);this.child.kill();throw error;
+      }
+      this.emit('recovered',value);
+    })().finally(()=>{this.recovery=null;});
+    return this.recovery;
+  }
+  request(method,params={},timeoutMs=this.timeoutMs){
     if(this.failure)return Promise.reject(this.failure);
     if(this.exited)return Promise.reject(new Error('Rust library backend is closed'));
     if(this.closing&&method!=='shutdown')return Promise.reject(new Error('Rust library backend is shutting down'));
@@ -75,12 +131,10 @@ class LibraryBackend extends EventEmitter{
     try{line=JSON.stringify({id,method,params})+'\n';}catch(error){return Promise.reject(error);}
     if(Buffer.byteLength(line)>16*1024*1024)return Promise.reject(new Error('Library request is too large'));
     return new Promise((resolve,reject)=>{
-      const timer=setTimeout(()=>{
-        this.fail(new Error('Rust library operation timed out: '+method));
-        this.child.kill();
-      },timeoutMs);
-      this.pending.set(id,{resolve,reject,timer});
-      this.child.stdin.write(line,error=>{if(error)this.fail(new Error('Could not send library request: '+error.message));});
+      const request={id,method,resolve,reject,remainingMs:timeoutMs};
+      this.pending.set(id,request);this.armTimeout(request);
+      const child=this.child;
+      child.stdin.write(line,error=>{if(error&&this.child===child)this.fail(new Error('Could not send library request: '+error.message));});
     });
   }
   async initialize(){
@@ -91,8 +145,11 @@ class LibraryBackend extends EventEmitter{
   close(){
     if(this.closePromise)return this.closePromise;
     this.closing=true;
+    this.powerMonitor?.removeListener('suspend',this.onSuspend);this.powerMonitor?.removeListener('resume',this.onResume);
+    this.resumeTimeouts();
     this.closePromise=(async()=>{
       try{
+        await this.recovery?.catch(()=>{});
         if(!this.exited&&!this.failure)await this.call('shutdown',{},5000);
       }finally{
         this.child.stdin.end();

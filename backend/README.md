@@ -63,6 +63,14 @@ Follow a favorite toggle as a first exercise: the renderer invokes library:favor
 
 The code uses ordinary functions and modules rather than an async runtime. Electron can submit concurrent requests; Rust processes them in order on one connection. A large scan can delay another library request, while the UI and libmpv continue running.
 
+## Connection recovery and sleep
+
+The primary `LibraryBackend` enables automatic reconnection. On a timeout or process failure, outstanding requests reject; the next request waits for the old process to exit, shares one replacement process with concurrent callers, validates its protocol, and publishes its current library snapshot. Request IDs continue increasing across reconnections so older snapshots cannot overwrite newer state. Late callbacks from the old process cannot invalidate its replacement. Failed commands are never automatically replayed because a write may already have reached disk before its response was lost.
+
+The primary connection and the lazy waveform worker listen to Electron's [powerMonitor suspend/resume events](https://www.electronjs.org/docs/latest/api/power-monitor). Suspending pauses pending request timers, including requests submitted while suspended. Resuming restores their remaining timeout budget with at least five seconds for storage and queued pipe responses to settle. Genuine stalls still time out. Closing removes power listeners and prevents recovery from launching another process during shutdown.
+
+Song selection and queue advancement report bookmark-save failures while continuing playback. Positions remain in memory for later saves; reconnecting does not recreate libmpv, seek, or interrupt the playing media. Main-process JavaScript changes require a full app restart, rather than a renderer reload.
+
 ## Native folder monitoring
 
 The primary library process starts with `--watch-folders` on Windows. `src/watch.rs` owns a native `ReadDirectoryChangesWatcher` from notify, which calls Win32 `ReadDirectoryChangesW`; the waveform worker never starts another watcher. The native event thread does not access SQLite. Responses and background events share a mutex around complete JSON lines, so concurrent notifications cannot corrupt the request protocol.
@@ -74,6 +82,26 @@ Native events become `library.changed` notifications with paths, an overflow fla
 `library.reconcile` validates changed paths against saved roots, scans only affected files/subtrees, and updates their presence inside one transaction. Offline roots and unreadable paths retain prior records. Non-media file changes are ignored except supported artwork. Directory scans reuse unchanged metadata. Renamed files keep the existing path-based ID policy: the new path receives a new ID, while old favorites/bookmarks remain stored under their previous IDs. Active playback is not restarted or sought, and its displayed metadata/cover remain available if the source leaves the index. Artwork replacements keep the old image visible until the new one loads.
 
 The Windows dependency is pinned to **notify 9.0.0-rc.7**, whose Windows backend explicitly turns zero-byte/`ERROR_NOTIFY_ENUM_DIR` completions into rescan events; the older 8.2 backend does not do this. This is a prerelease dependency; review updates before changing the pin. Sources: [notify Windows backend](https://github.com/notify-rs/notify/blob/main/notify/src/windows.rs), [Microsoft ReadDirectoryChangesW](https://learn.microsoft.com/en-us/windows/win32/api/winbase/nf-winbase-readdirectorychangesw). Notices are in [licenses](../licenses/folder-monitoring-dependencies.md).
+
+## Cover palettes
+
+The Rust `auto-palette` library is pinned to 0.9.2. `cover_palette.rs` extracts up to eight swatches for the library's default selection (`find_swatches`) and its Light and Dark presets. The default selection balances prominence and color diversity without a light/dark theme preference. These are selections from the cover, rather than complete generated UI themes. A preset can contain fewer colors or none; selection errors such as an empty weight set are retained as notes while the other preset remains usable. Settings → Theme displays all three selections for evaluation, with selectable CSS OKLCH values and hex/RGB/CIELAB/population details on hover.
+
+Electron resolves the same largest suitable folder cover or embedded fallback used by the album art. It sends that cached image's SHA-256 asset name to `palette.generate`. The primary Rust process sends this command to one dedicated OS thread through a bounded channel; decoding and extraction never borrow SQLite or block the request-reading thread. Existing stdout locking keeps background results and library responses from interleaving. The thread finishes outstanding work and joins at shutdown. Electron deduplicates matching covers, keeps only the latest waiting cover during rapid skips, and retains 64 recent results in memory. The interface ignores stale responses and keeps the palette when changing tracks within an album.
+
+Results persist in `palettes/<cover-sha256>.json` beside the library. The content fingerprint shares results across the entire album (and identical covers); changing the artwork chooses a new cache entry. A version marker invalidates old extraction settings, and malformed cached JSON regenerates. Bump that marker when extraction, resizing, profile conversion, or dependency changes should replace existing colors. Source artwork is checked against its fingerprint and is never rewritten.
+
+Analysis resizes the entire cover proportionally to at most 256 × 256 pixels, preserving its aspect ratio without cropping. Covers that already fit are not enlarged. For large square covers, this uses four times the pixels of the original 128 × 128 sample. Nearest-neighbor sampling retains original pixel colors rather than blending narrow accents with neighboring background pixels. Auto Palette’s K-means algorithm processes this sample, with its normal alpha filter excluding transparent pixels. K-means replaces SNIC because its region-growing merged the thin red marks in the supplied Lift Your Skinny Fists cover into the paper color. Both methods analyze the same sample size; no album-specific color rules or color boosting are applied. The preview reports both original and sample dimensions, labels resized covers explicitly, and shows the algorithm. The v6 cache marker invalidates earlier results so the sampling and clustering changes are applied. The `image` crate decodes PNG, JPEG, WebP, and BMP with size/allocation limits. Moxcms converts supported RGB/grayscale ICC profiles into sRGB before extraction; untagged RGB is explicitly interpreted as sRGB. Unsupported or malformed profiles produce an error rather than silently discarding the profile. This bounded sRGB analysis is not a wide-gamut palette pipeline. Original CIELAB and OKLCH swatch values are stored alongside RGB/hex values. OKLCH is derived directly from each original swatch before RGB/hex quantization, and its floating-point components are serialized without display rounding. The preview rounds lightness and chroma to four decimal places and hue to two for both the color chip and selectable CSS expression; the cached extraction values retain their original precision. Hex/RGB remains secondary hover information. Original artwork and the application's output color-profile preference are unchanged. Dependency notices are in [palette-dependencies.md](../licenses/palette-dependencies.md).
+
+DevTools exposes `paletteTweaks.default`, `.light`, and `.dark` as arrays in displayed swatch order. Each row is `[OKLCH lightness, OKLCH chroma, hue in degrees, population fraction]`, derived from the original extracted OKLCH values without an RGB/HSL conversion. Lightness, chroma, and population are rounded to four decimal places; hue is rounded to two. These remain editable numbers, so DevTools may omit trailing zeros. Lightness and population range from 0 to 1 (`0.097` means 9.7% of sampled pixels); chroma is nonnegative and is not a normalized percentage. Hue can be edited from 0 to 360 degrees, with a full turn wrapping to zero. `paletteTweaks.columns` lists the row order.
+
+```js
+paletteTweaks.default[0] = [0.7, 0.15, 130.12, 0.097];
+paletteTweaks.apply(); // Preview edits in Settings → Theme.
+paletteTweaks.reset(); // Restore the extracted values.
+```
+
+These are temporary console edits: applying edits rounds the console rows to the same precision, and colors display as OKLCH with four decimal places for lightness/chroma and two for hue. Editing the population fraction changes its preview label, not clustering, ranking, or the actual pixel count. Switching albums or reloading clears edits; the cached extraction results are never modified. Older backend results without OKLCH retain their hex preview but require an application restart before console color editing is available.
 
 ## Protocol
 
@@ -93,6 +121,7 @@ Successful responses have id, ok:true, and value. Failed operations have id, ok:
 | waveform.generate | id: string | Cached/generated amplitude overview SVG and duration |
 | artwork.embedded | id: string | Cached embedded-art candidates |
 | artwork.inspect | id: string | Strict embedded-image extraction for tag-editor analysis; fails on unreadable tags or image limits instead of silently skipping them |
+| palette.generate | asset: lowercase SHA-256 of a cached album cover | Background-thread Default/Light/Dark swatches, source/sample dimensions, profile handling, extraction time, and cache status |
 | metadata.read | id: string | Current file tags, SHA-256, writable/protection status, processing stamp, matching undo patches, and default undo preference |
 | metadata.save | id, expectedSha256, tags: MediaTags, saveUndoPatch: boolean | Reconciled snapshot with edit.changed and edit.undoPatch |
 | metadata.restore | id, expectedSha256, patchId | Reconciled snapshot after verified binary restoration |

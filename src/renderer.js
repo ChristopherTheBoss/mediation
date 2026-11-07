@@ -68,6 +68,9 @@ let library={items:[],folders:[],favorites:[],queue:[],index:-1,positions:{},mus
 let nowPlayingItem=null;
 function currentItem(id=library.current){return library.items.find(item=>item.id===id)||(nowPlayingItem?.id===id?nowPlayingItem:null);}
 const waveformSeek=createWaveformSeek({seek:$('seek'),load:api.waveform});
+const coverPalette=createCoverPalettePreview({panel:$('cover-palette'),load:api.coverPalette,key:artworkKey});
+window.paletteTweaks=coverPalette.tweaks;
+window.addEventListener('pagehide',()=>coverPalette.destroy(),{once:true});
 const tagEditor=createTagEditor({dialog:$('tag-editor'),api,onSaved:data=>update(data),notice:message=>notify(message)});
 const batchTagEditor=createBatchTagEditor({dialog:$('batch-tags'),api,onSaved:data=>update(data),notice:message=>notify(message)});
 window.addEventListener('pagehide',()=>batchTagEditor.destroy(),{once:true});
@@ -243,6 +246,7 @@ function update(data,{playbackOnly=false}={}){
     resetArtwork({keepCurrent:true});
     const item=library.items.find(item=>item.id===library.current);
     if(item){currentArtworkKey=artworkKey(item);loadAlbumArtwork($('now-art'),item);}
+    coverPalette.update(item,{force:true});
   }
   if(playbackOnly){syncPlayingTracks();renderQueue();}else render();
   if(data.warnings?.length)notify('Some folders or files could not be read: '+data.warnings.slice(0,3).join('; '));
@@ -332,7 +336,7 @@ function loadAlbumArtwork(container,item,{lazy=false}={}){
   };
   if(lazy&&artworkObserver)artworkObserver.observe(container);else container.loadAlbumArtwork();
 }
-function resetArtwork({keepCurrent=false}={}){artworkRequests.clear();if(!keepCurrent){currentArtworkKey=null;$('now-art').artworkRequest=null;}}
+function resetArtwork({keepCurrent=false}={}){artworkRequests.clear();coverPalette.invalidate();if(!keepCurrent){currentArtworkKey=null;$('now-art').artworkRequest=null;}}
 function albumSection(album,previousArtwork){
   const section=element('section','album-group'),header=element('div','album-heading'),art=previousArtwork||element('div','album-art','♫');
   section.dataset.albumKey=album.key;
@@ -411,6 +415,7 @@ function mediaCard(item,queueItems){
 
 function render(){
   waveformSeek.update(currentItem());
+  coverPalette.update(currentItem());
   gridReflow.reset();
   dismissMediaInteraction();
   const albumArtwork=new Map([...document.querySelectorAll('.album-group')].map(section=>[section.dataset.albumKey,section.querySelector('.album-art')]));
@@ -583,6 +588,7 @@ api.subscribe('playback',s=>{
   if(changed){renderQueue();syncPlayingTracks();}
   const item=currentItem(s.current);nowPlayingItem=item;
   waveformSeek.update(item);
+  coverPalette.update(item);
   $('now-title').textContent=item?.title||'Nothing playing yet';
   $('now-detail').textContent=item?[item.tags?.artist||item.folder,item.tags?.album,item.format].filter(Boolean).join(' · '):'Find something you love.';
   if(s.intermission)$('now-detail').textContent='Changing to '+s.intermission.label+' · '+Math.max(0,Math.ceil((s.intermission.until-Date.now())/1000))+'s · Play to continue now';

@@ -128,6 +128,13 @@ The current scrollbar width is 10 px, with a transparent 2 px border around the 
 - Keep fullscreen transitions and their cancellation from leaving an overlay behind or changing the intended playback state.
 
 
+## Decisions involving taste
+
+- Consider round-robin comparison when choosing between aesthetic options: try every candidate against every other candidate in the intended context. Judging two options together can reveal preferences that evaluating each in isolation misses.
+- Ask which option better serves the particular purpose. For cover-derived highlights, compare candidates in the context of the whole cover and any colors already selected; allow contrast, character, and relationships between colors to influence each matchup.
+- Keep the pairwise outcomes and their reasons useful for understanding the decision. A cycle such as A beating B, B beating C, and C beating A can reveal competing preferences worth examining rather than an error to discard automatically.
+- Use the comparisons to discover and refine the decision rule. If every matchup uses the same fixed score for each candidate, round robin gives the same ranking as sorting; its value comes from richer contextual judgments and exposing tradeoffs that a single score can conceal.
+
 ## Design notes
 
 - This needs more rainbows.

@@ -14,6 +14,7 @@ contextBridge.exposeInMainWorld('reel',{
   refreshInterface:()=>invoke('developer:refresh'),
   restartApplication:()=>invoke('developer:restart'),
   artwork:id=>invoke('artwork:get',id),
+  coverPalette:id=>invoke('artwork:palette',id),
   waveform:id=>invoke('waveform:get',id),
   readTags:id=>invoke('metadata:read',id),
   analyzeEmbeddedArtwork:ids=>invoke('metadata:artwork',ids),

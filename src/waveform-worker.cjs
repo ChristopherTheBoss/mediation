@@ -3,7 +3,7 @@ const {LibraryBackend}=require('./backend.cjs');
 // Decoding must not queue behind or block library scans, settings, and bookmarks.
 // One active job and one latest waiting song also bound work during rapid skipping.
 class WaveformWorker{
-  constructor(directory,{createBackend=()=>new LibraryBackend(directory,{timeoutMs:600000})}={}){
+  constructor(directory,{powerMonitor,createBackend=()=>new LibraryBackend(directory,{timeoutMs:600000,powerMonitor})}={}){
     this.createBackend=createBackend;this.backend=null;this.active=null;this.queued=null;this.closing=false;
   }
   get(id){

@@ -11,6 +11,7 @@ use std::{
 pub struct Service {
     pub store: Store,
     artwork_directory: PathBuf,
+    palette_directory: PathBuf,
     waveform_directory: PathBuf,
     patch_directory: PathBuf,
 }
@@ -73,6 +74,7 @@ impl Service {
         Ok(Self {
             store: Store::open(directory)?,
             artwork_directory: directory.join("artwork"),
+            palette_directory: directory.join("palettes"),
             waveform_directory: directory.join("waveforms"),
             patch_directory: directory.join("tag-patches"),
         })
@@ -80,6 +82,11 @@ impl Service {
 
     pub fn dispatch(&self, method: &str, params: Value) -> Result<Value> {
         match method {
+            "palette.generate" => crate::cover_palette::request(
+                &self.artwork_directory,
+                &self.palette_directory,
+                params,
+            ),
             "metadata.read" => {
                 let input: Favorite = serde_json::from_value(params)?;
                 let item = self.editable_music(&input.id)?;

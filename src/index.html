@@ -95,6 +95,7 @@
     </section>
     <div class="footnote">YOUR FILES. YOUR COLLECTION. YOUR OWN LITTLE WORLD.</div>
   </main>
+  <div class="main-edge-fades" aria-hidden="true"></div>
   <aside id="album-anchor" class="album-anchor" aria-label="Current album" hidden>
     <button id="album-anchor-open" class="album-anchor-cover" aria-label="Open current album">
       <span id="album-anchor-art" class="album-anchor-art" aria-hidden="true">♫</span>
@@ -143,6 +144,18 @@
     <section id="settings-theme" class="settings-section" aria-labelledby="theme-settings-title" hidden>
       <h3 id="theme-settings-title">Theme</h3>
       <p>Appearance and color preferences.</p>
+      <section id="cover-palette" class="cover-palette" aria-labelledby="cover-palette-title">
+        <h4 id="cover-palette-title">Current cover palettes</h4>
+        <p class="palette-help">Compare Auto Palette’s Default, Light and Dark selections before assigning colors to controls. Values are selectable CSS OKLCH expressions. Analysis uses the whole cover, resized proportionally to at most 256 × 256 pixels. Some covers yield overlapping or empty selections.</p>
+        <div class="palette-source"><img data-palette-cover alt="Current album cover" hidden><strong data-palette-source>Current album cover</strong></div>
+        <p data-palette-status role="status" aria-live="polite"></p>
+        <div class="palette-comparison">
+          <section class="palette-preview palette-default" aria-label="Default palette"><h5>Default</h5><ul class="palette-swatches" data-palette-default></ul></section>
+          <section class="palette-preview palette-light" aria-label="Light palette"><h5>Light</h5><ul class="palette-swatches" data-palette-light></ul></section>
+          <section class="palette-preview palette-dark" aria-label="Dark palette"><h5>Dark</h5><ul class="palette-swatches" data-palette-dark></ul></section>
+        </div>
+        <p class="palette-details" data-palette-details></p>
+      </section>
     </section>
     <section id="settings-donation" class="settings-section" aria-labelledby="donation-settings-title" hidden>
       <h3 id="donation-settings-title">Donation</h3>
@@ -287,6 +300,7 @@
   <script src="playback-shortcuts.js"></script>
   <script src="media-seek.js"></script>
   <script src="waveform-seek.js"></script>
+  <script src="cover-palette.js"></script>
   <!-- Centered artwork experiment paused: <script src="album-anchor.js"></script> -->
   <script src="tag-artwork.js"></script>
   <script src="tag-editor.js"></script>
