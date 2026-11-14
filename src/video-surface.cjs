@@ -15,6 +15,10 @@ function win32(){
     cursor:u.func('void * __stdcall SetCursor(void *cursor)'),
     arrow:u.func('void * __stdcall LoadCursorW(void *instance, uintptr_t name)'),
     cursorPosition:u.func('bool __stdcall GetCursorPos(_Out_ ReelCursorPoint *point)'),
+    post:u.func('bool __stdcall PostMessageW(void *window, uint32_t message, uintptr_t wParam, intptr_t lParam)'),
+    releaseCapture:u.func('bool __stdcall ReleaseCapture()'),
+    keyState:u.func('short __stdcall GetAsyncKeyState(int key)'),
+    metrics:u.func('int __stdcall GetSystemMetrics(int index)'),
     windowAt:u.func('void * __stdcall WindowFromPoint(ReelCursorPoint point)'),
     foreground:u.func('void * __stdcall GetForegroundWindow()'),
     child:u.func('bool __stdcall IsChild(void *parent, void *child)')
@@ -47,10 +51,25 @@ function createVideoSurface(host){
     // Run after the default native handler, which otherwise restores the arrow.
     setImmediate(()=>{queued=false;refreshCursor();});
   }
+  const canDrag=()=>hwnd&&!host.isDestroyed()&&host.isVisible()&&!host.isFullScreen()&&!host.isMaximized()&&!viewport;
+  function scheduleDrag(){
+    if(!canDrag())return;
+    const point={};if(!u.cursorPosition(point))return;
+    const packed=((BigInt(point.y)&65535n)<<16n)|(BigInt(point.x)&65535n);
+    setImmediate(()=>{
+      if(!canDrag()||!host.isFocused())return;
+      const button=u.metrics(23)?2:1; // SM_SWAPBUTTON, VK_RBUTTON, VK_LBUTTON
+      if(!(u.keyState(button)&0x8000))return;
+      // Transfer a client-area press to the native caption move loop.
+      u.releaseCapture();
+      u.post(parent,0x00a1,2,packed); // WM_NCLBUTTONDOWN, HTCAPTION
+    });
+  }
   // Embedded mpv disables input on its video child. Cursor messages reach the
   // Electron host, so use Electron's supported native-message hooks.
   host.hookWindowMessage(0x20,scheduleCursor); // WM_SETCURSOR
   host.hookWindowMessage(0x200,scheduleCursor); // WM_MOUSEMOVE
+  host.hookWindowMessage(0x201,scheduleDrag); // WM_LBUTTONDOWN; resize edges use nonclient messages.
   for(const event of ['enter-full-screen','leave-full-screen','show','focus','refresh-cursor'])host.on(event,scheduleCursor);
   function resize(){
     if(!hwnd||host.isDestroyed())return;

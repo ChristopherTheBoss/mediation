@@ -50,8 +50,29 @@ pub fn discover() -> Option<String> {
     roots
         .into_iter()
         .map(|root| root.join("steamapps").join("libraryfolders.vdf"))
-        .find(|file| file.is_file())
+        .find(|file| drive_available(file) && file.is_file())
         .map(|file| paths::display(&file))
+}
+
+#[cfg(windows)]
+fn drive_available(path: &Path) -> bool {
+    use std::path::{Component, Prefix};
+    use windows_sys::Win32::Storage::FileSystem::GetLogicalDrives;
+
+    let Some(Component::Prefix(prefix)) = path.components().next() else {
+        return true;
+    };
+    let (Prefix::Disk(letter) | Prefix::VerbatimDisk(letter)) = prefix.kind() else {
+        return true;
+    };
+    // An absent drive letter can be ruled out without opening a path on it.
+    let drives = unsafe { GetLogicalDrives() };
+    drives == 0 || drives & (1 << (letter - b'A')) != 0
+}
+
+#[cfg(not(windows))]
+fn drive_available(_: &Path) -> bool {
+    true
 }
 
 fn read_text(file: &Path) -> Result<String> {
@@ -120,6 +141,9 @@ fn manifest(file: &Path, library: &Path, filename_id: &str) -> Result<Game> {
 
 pub fn scan(file: &Path) -> Result<SteamResult> {
     let file = paths::absolute(file);
+    if !drive_available(&file) {
+        bail!("Steam library file is on an unavailable drive: {}", file.display());
+    }
     let document = keyvalues::parse(&read_text(&file)?)?;
     let entries = field(&document, "libraryfolders")
         .and_then(Value::as_object)
@@ -150,6 +174,10 @@ pub fn scan(file: &Path) -> Result<SteamResult> {
     let mut games: HashMap<String, Game> = HashMap::new();
     for root in roots {
         let steamapps = root.join("steamapps");
+        if !drive_available(&steamapps) {
+            warn(&mut result, &steamapps, "Drive is unavailable");
+            continue;
+        }
         let entries = match fs::read_dir(&steamapps) {
             Ok(entries) => entries,
             Err(error) => {

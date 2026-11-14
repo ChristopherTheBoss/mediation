@@ -20,10 +20,11 @@ fn fixture(extension: &str) -> (tempfile::TempDir, Service, PathBuf, String, Vec
     let music = root.path().join("music");
     fs::create_dir(&music).unwrap();
     let source = music.join(format!("song.{extension}"));
+    let fixture_kind = if extension == "mp4" { "video" } else { "track" };
     let original = fs::read(
         Path::new(env!("CARGO_MANIFEST_DIR"))
             .join("../test/fixtures")
-            .join(format!("tagged-track.{extension}")),
+            .join(format!("tagged-{fixture_kind}.{extension}")),
     )
     .unwrap();
     fs::write(&source, &original).unwrap();
@@ -77,6 +78,35 @@ fn real_tag_edits_and_exact_binary_undo_work_across_supported_containers() {
         );
         assert_eq!(read(&service, &id)["tags"], before["tags"]);
     }
+}
+
+#[test]
+fn video_tag_edits_preserve_music_fields_and_can_restore_exact_bytes() {
+    let (_root, service, source, id, original) = fixture("mp4");
+    let before = read(&service, &id);
+    assert_eq!(before["writable"], true);
+    assert_eq!(before["tags"]["title"], "Été & <night>");
+    let result = service.dispatch("metadata.save", json!({
+        "id":id,"expectedSha256":before["sha256"],"saveUndoPatch":true,
+        "tags":{"title":"Video edit","artist":"Director","genre":"Documentary","year":2026,
+                "comment":"A comment","description":"A longer description"}
+    })).unwrap();
+    let item = &result["items"][0];
+    assert_eq!(item["kind"], "video");
+    assert_eq!(item["title"], "Video edit");
+    assert_eq!(item["tagging"]["status"], "current");
+    for key in ["album", "albumArtist", "trackNumber", "discNumber"] {
+        assert_eq!(item["tags"][key], before["tags"][key], "{key}");
+    }
+    let edited = read(&service, &id);
+    assert_eq!(edited["tags"]["comment"], "A comment");
+    assert_eq!(edited["tags"]["description"], "A longer description");
+    assert_eq!(edited["tags"]["year"], 2026);
+    assert_eq!(edited["managedReadOnly"], true);
+    service.dispatch("metadata.restore", json!({
+        "id":id,"expectedSha256":edited["sha256"],"patchId":edited["undoPatches"][0]["id"]
+    })).unwrap();
+    assert_eq!(fs::read(&source).unwrap(), original);
 }
 
 #[test]

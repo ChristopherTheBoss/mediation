@@ -39,3 +39,22 @@ test('read-only or unsupported files cannot be saved',async t=>{
   const f=fixture(t,{readTags:async()=>({...structuredClone(details),writable:false}),saveTags:async()=>assert.fail('must not write')});await f.controller.open(f.item);
   assert.equal(f.find('fields').disabled,true);assert.equal(f.find('save').disabled,true);f.find('form').dispatchEvent(new f.w.Event('submit',{cancelable:true}));await flush();assert.equal(f.saved.length,0);
 });
+
+test('video tags use container fields and leave music-only tags and artwork out of the edit',async t=>{
+  const calls=[];
+  const f=fixture(t,{
+    readTags:async()=>({...structuredClone(details),tags:{title:'Film',description:'Synopsis',album:'Keep this'}}),
+    saveTags:async edit=>{calls.push(edit);return {items:[]};},
+    analyzeEmbeddedArtwork:async()=>assert.fail('music artwork should not run for videos'),
+  });
+  await f.controller.open({id:'movie',kind:'video',path:'C:\\Videos\\movie.mp4'});
+  assert.equal(f.input('description').value,'Synopsis');
+  assert.equal(f.input('album').closest('label').hidden,true);
+  assert.equal(f.find('artwork').hidden,true);
+  f.input('description').value='Updated synopsis';
+  f.find('form').dispatchEvent(new f.w.Event('submit',{cancelable:true}));
+  await flush();
+  assert.equal(calls[0].tags.description,'Updated synopsis');
+  assert.equal('album' in calls[0].tags,false);
+  assert.equal('trackNumber' in calls[0].tags,false);
+});

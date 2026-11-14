@@ -40,7 +40,13 @@
     <input id="search" type="search" aria-label="Search library">
   </nav>
   <aside class="sidebar">
-    <div class="brand signature-frame"><button type="button" class="signature-toggle signature-mask" data-signature-brand aria-label="Rainbow signature" aria-pressed="false"><div class="signature-ink" aria-hidden="true"><div class="signature-spectrum"></div></div></button></div>
+    <div class="brand signature-frame">
+      <img class="signature-artwork" src="assets/Love-ai.svg" alt="">
+      <button type="button" class="signature-toggle signature-mask" data-signature-brand aria-label="Rainbow signature" aria-pressed="false">
+        <div class="signature-ink" aria-hidden="true"><div class="signature-spectrum"></div></div>
+      </button>
+      <img class="signature-outline" src="assets/Love-ai-outline.svg" alt="">
+    </div>
     <div class="eyebrow">µrSPACE</div>
     <nav><button class="nav active" data-view="all"><svg class="nav-icon" aria-hidden="true" focusable="false"
           fill="currentColor" xmlns="http://www.w3.org/2000/svg" height="24" viewBox="0 -960 960 960" width="24">
@@ -52,7 +58,7 @@
       <button class="nav" data-view="video"><i class="nav-icon">📺</i><span>videos</span><b
           id="video-count">0</b></button>
       <button class="nav" data-view="game"><i class="nav-icon">🎮</i><span>games</span><b id="game-count">0</b></button>
-      <button class="nav" data-view="favorites"><i class="nav-icon">💛</i><span>favorites</span></button>
+      <button class="nav" data-view="favorites"><i class="nav-icon" id="favorites-icon" aria-hidden="true">💛</i><span>favorites</span></button>
     </nav>
     <div class="sidebar-bottom"><span class="status-dot"></span><span id="engine-status">Checking
         playback…</span></div>
@@ -60,8 +66,8 @@
   <main>
     <header>
       <div class="breadcrumb">Your space <span>/</span> <strong id="crumb">Library</strong></div>
-      <div class="header-actions"><button id="steam-import" class="quiet" hidden>↻ Import Steam</button><button id="steam-choose"
-          class="quiet" hidden>Choose Steam…</button></div>
+      <div class="header-actions"><button id="steam-import" class="quiet" data-steam-action="import" hidden>↻ Import Steam</button><button id="steam-choose"
+          class="quiet" data-steam-action="choose" hidden>Choose Steam…</button></div>
     </header>
     <section class="intro">
       <div>
@@ -79,6 +85,7 @@
         <div class="filters"><button id="albums-back" class="quiet" hidden>← All albums</button><select id="sort" aria-label="Sort library">
             <option value="title">Name A–Z</option>
             <option value="recent">Recently changed</option>
+            <option value="playtime" hidden>Most time played</option>
           </select></div>
       </div>
       <div class="section-label">
@@ -108,19 +115,105 @@
     </div>
     <div id="queue-list"></div>
   </aside>
-  <dialog id="settings-panel" aria-labelledby="settings-title">
-    <div class="settings-heading">
-      <h2 id="settings-title">Settings</h2><button id="settings-close" aria-label="Close settings"
-        title="Close settings">×</button>
+  <aside id="lyrics-panel" aria-labelledby="lyrics-title" hidden>
+    <div class="section-label">
+      <h2 id="lyrics-title">Lyrics</h2><button id="lyrics-close" aria-label="Close lyrics">×</button>
     </div>
-    <nav class="settings-navigation" aria-label="Settings categories"><button id="settings-library-link"
-        data-settings-view="library" aria-pressed="true" aria-controls="settings-library">Library</button><button
-        id="settings-music-link" data-settings-view="music" aria-pressed="false"
-        aria-controls="settings-music">Music</button><button id="settings-theme-link" data-settings-view="theme"
-        aria-pressed="false" aria-controls="settings-theme">Theme</button><button id="settings-donation-link"
-        data-settings-view="donation" aria-pressed="false" aria-controls="settings-donation">Donation</button><button
-        id="settings-developer-link" data-settings-view="developer" aria-pressed="false"
-        aria-controls="settings-developer">Developer</button></nav>
+    <p id="lyrics-track"></p>
+    <div id="lyrics-playback" hidden>
+      <div class="lyrics-transport">
+        <button id="lyrics-play" class="settings-secondary" aria-label="Play" title="Play">
+          <svg width="16" height="16" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true" focusable="false">
+            <path class="lyrics-play-glyph" d="M8 5v14l11-7z"/>
+            <path class="lyrics-pause-glyph" d="M6 5h4v14H6zM14 5h4v14h-4z"/>
+          </svg>
+        </button>
+        <select id="lyrics-rate" class="settings-secondary" aria-label="Playback rate" title="Playback rate">
+          <option value="0.5">0.5×</option>
+          <option value="0.75">0.75×</option>
+          <option value="1" selected>1×</option>
+          <option value="1.25">1.25×</option>
+          <option value="1.5">1.5×</option>
+          <option value="2">2×</option>
+        </select>
+        <button id="lyrics-loop" class="settings-secondary" type="button" aria-label="Loop lyric line" aria-pressed="false" title="Loop lyric line" disabled hidden>
+          <!-- Google Material Icons: Loop (Apache 2.0, licenses/material-symbols-LICENSE.txt) -->
+          <svg width="16" height="16" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true" focusable="false"><path d="M12 4V1L8 5l4 4V6c3.31 0 6 2.69 6 6 0 1.01-.25 1.97-.7 2.8l1.46 1.46C19.54 15.03 20 13.57 20 12c0-4.42-3.58-8-8-8zm0 14c-3.31 0-6-2.69-6-6 0-1.01.25-1.97.7-2.8L5.24 7.74C4.46 8.97 4 10.43 4 12c0 4.42 3.58 8 8 8v3l4-4-4-4v3z"/></svg>
+        </button>
+      </div>
+      <input id="lyrics-time" type="text" aria-label="Playback position in minutes, seconds, and milliseconds"
+        title="Enter a time like 01:23.456. Scroll to nudge by 1 ms." placeholder="–" maxlength="16" autocomplete="off" spellcheck="false" disabled>
+      <button id="lyrics-waveform-zoom" class="settings-secondary" type="button" aria-label="Fit selected lyric to waveform" aria-pressed="false" title="Zoom in" disabled hidden>
+        <!-- Google Material Icons: Zoom In / Zoom Out (Apache 2.0, licenses/material-symbols-LICENSE.txt) -->
+        <svg width="16" height="16" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true" focusable="false">
+          <path d="M15.5 14h-.79l-.28-.27C15.41 12.59 16 11.11 16 9.5 16 5.91 13.09 3 9.5 3S3 5.91 3 9.5 5.91 16 9.5 16c1.61 0 3.09-.59 4.23-1.57l.27.28v.79l5 4.99L20.49 19l-4.99-5zm-6 0C7.01 14 5 11.99 5 9.5S7.01 5 9.5 5 14 7.01 14 9.5 11.99 14 9.5 14zM7 9h5v1H7z"/>
+          <path class="lyrics-zoom-plus" d="M9 7h1v5H9z"/>
+        </svg>
+      </button>
+    </div>
+    <div id="lyrics-lines"></div>
+    <div id="lyrics-editor" hidden>
+      <div class="lyrics-actions lyrics-tabs" role="tablist" aria-label="Transcription mode">
+        <button id="lyrics-manual-tab" class="settings-secondary" type="button" role="tab" aria-controls="lyrics-manual" aria-selected="true">Manual</button>
+        <button id="lyrics-automatic-tab" class="settings-secondary" type="button" role="tab" aria-controls="lyrics-automatic" aria-selected="false" tabindex="-1">Automatic</button>
+      </div>
+      <div id="lyrics-manual" role="tabpanel" aria-labelledby="lyrics-manual-tab">
+        <figure id="lyrics-waveform" aria-label="Lyrics waveform" hidden>
+          <div class="lyrics-waveform-plot">
+            <div id="lyrics-waveform-graphic" aria-hidden="true"></div>
+            <span id="lyrics-waveform-playhead" aria-hidden="true" hidden></span>
+            <span id="lyrics-waveform-status" role="status"></span>
+          </div>
+          <figcaption><span>−15s</span><span>Playhead</span><span>+15s</span></figcaption>
+        </figure>
+        <div class="lyrics-line-labels" aria-hidden="true"><span>Start</span><span>Lyrics</span><span>End</span></div>
+        <div id="lyrics-rows" role="group" aria-label="Lyric lines"></div>
+        <p id="lyrics-stamp-help">While editing a lyric, Ctrl+Enter sets the start and advances. Ctrl+Shift+Enter sets the end.</p>
+        <div class="lyrics-actions">
+          <button id="lyrics-stamp" class="settings-secondary" aria-describedby="lyrics-stamp-help" aria-keyshortcuts="Control+Enter">Set start</button>
+          <button id="lyrics-stamp-end" class="settings-secondary" aria-describedby="lyrics-stamp-help" aria-keyshortcuts="Control+Shift+Enter">Set end</button>
+          <button id="lyrics-go" class="settings-secondary">Go to start</button>
+          <button id="lyrics-undo" class="settings-secondary" type="button" title="Undo (Ctrl+Z)" aria-keyshortcuts="Control+Z" disabled>Undo</button>
+          <button id="lyrics-redo" class="settings-secondary" type="button" title="Redo (Ctrl+Shift+Z or Ctrl+Y)" aria-keyshortcuts="Control+Shift+Z Control+Y" disabled>Redo</button>
+        </div>
+      </div>
+      <div id="lyrics-automatic" role="tabpanel" aria-labelledby="lyrics-automatic-tab" tabindex="0" hidden>
+        <p>Automatic transcription will be available here.</p>
+      </div>
+      <div class="lyrics-actions">
+        <button id="lyrics-add" class="settings-secondary">Add line</button>
+        <button id="lyrics-remove" class="settings-secondary">Remove line</button>
+        <button id="lyrics-save" class="primary">Save lyrics</button>
+        <button id="lyrics-done" class="settings-secondary">Preview</button>
+      </div>
+    </div>
+    <p id="lyrics-status" role="status"></p>
+    <div id="lyrics-preview-actions" class="lyrics-actions" hidden>
+      <button id="lyrics-edit" class="settings-secondary" type="button">Transcribe lyrics</button>
+      <button id="lyrics-fetch" class="settings-secondary" type="button">Fetch lyrics</button>
+    </div>
+  </aside>
+  <dialog id="settings-panel" aria-labelledby="settings-title">
+    <aside class="sidebar settings-sidebar">
+      <div class="settings-heading">
+        <button id="settings-close" type="button" aria-label="Close settings" autofocus>←</button>
+        <h2 id="settings-title">Settings</h2>
+      </div>
+      <nav aria-label="Settings categories">
+        <button class="nav active" id="settings-library-link" data-settings-view="library"
+          aria-pressed="true" aria-controls="settings-library"><span>Library</span></button>
+        <button class="nav" id="settings-music-link" data-settings-view="music"
+          aria-pressed="false" aria-controls="settings-music"><span>Music</span></button>
+        <button class="nav" id="settings-accounts-link" data-settings-view="accounts"
+          aria-pressed="false" aria-controls="settings-accounts"><span>Accounts</span></button>
+        <button class="nav" id="settings-theme-link" data-settings-view="theme"
+          aria-pressed="false" aria-controls="settings-theme"><span>Theme</span></button>
+        <button class="nav" id="settings-donation-link" data-settings-view="donation"
+          aria-pressed="false" aria-controls="settings-donation"><span>Donation</span></button>
+        <button class="nav" id="settings-developer-link" data-settings-view="developer"
+          aria-pressed="false" aria-controls="settings-developer"><span>Developer</span></button>
+      </nav>
+    </aside>
     <section id="settings-library" class="settings-section" aria-labelledby="library-settings-title">
       <h3 id="library-settings-title">Library</h3>
       <p>Manage the folders in your collection and refresh files from disk.</p>
@@ -132,7 +225,9 @@
     </section>
     <section id="settings-music" class="settings-section" aria-labelledby="music-settings-title" hidden>
       <h3 id="music-settings-title">Music</h3>
-      <p>Customize your album display and playback.</p><label class="settings-toggle"
+      <p>Customize your album display and playback.</p>
+      <label class="settings-toggle" for="music-show-scrobbles"><input type="checkbox" id="music-show-scrobbles"><span>Show Last.fm scrobbles<small>Include albums and track play counts from imported history. Cover thumbnails load from Cover Art Archive.</small></span></label>
+      <label class="settings-toggle"
         for="music-track-number-padding"><input type="checkbox" id="music-track-number-padding" checked><span>Pad track
           numbers with zeros<small>Use dimmed leading zeros to align track numbers within each
             album.</small></span></label>
@@ -140,6 +235,91 @@
       <label class="settings-toggle" for="music-save-undo-patch"><input type="checkbox" id="music-save-undo-patch"><span>Save undo patches by default<small>When editing file tags, keep a verified binary patch that restores the previous file bytes.</small></span></label>
       <p id="music-tag-review-status"></p>
       <div class="settings-actions"><button id="music-review-tags">Review pending tags</button><button id="music-batch-tags">Batch edit music</button></div>
+    </section>
+    <section id="settings-accounts" class="settings-section" aria-labelledby="accounts-settings-title" hidden>
+      <h3 id="accounts-settings-title">Accounts</h3>
+      <section class="accounts-category" aria-labelledby="accounts-music-title">
+        <h4 id="accounts-music-title">Music</h4>
+        <div class="account-card">
+          <div class="account-service">
+            <img class="account-icon" src="assets/lastfm.svg" alt="" width="24" height="24">
+            <div>
+              <h5>Last.fm</h5>
+              <p>Scrobble music and import listening history. Loved tracks planned.</p>
+            </div>
+          </div>
+          <span id="lastfm-status" class="account-status">Disconnected</span>
+          <details id="lastfm-setup" class="account-details" hidden>
+            <summary>Last.fm API credentials</summary>
+            <form id="lastfm-credentials" autocomplete="off">
+              <fieldset>
+                <label>API key <input id="lastfm-api-key" type="text" required spellcheck="false" autocapitalize="none"></label>
+                <label>Shared secret <input id="lastfm-secret" type="password" required></label>
+                <button class="settings-secondary" type="submit">Save credentials</button>
+              </fieldset>
+            </form>
+          </details>
+          <p id="lastfm-approval-help" class="account-details" hidden>Approve access in your browser, then finish connecting here.</p>
+          <div id="lastfm-actions" class="settings-actions account-actions" hidden>
+            <button id="lastfm-connect" class="settings-secondary" hidden>Continue with Last.fm ↗</button>
+            <button id="lastfm-manual" class="settings-secondary" hidden>Use manual approval ↗</button>
+            <button id="lastfm-finish" class="settings-secondary" hidden>Finish connecting</button>
+            <button id="lastfm-cancel-approval" class="settings-secondary" hidden>Cancel</button>
+            <button id="lastfm-sync" class="settings-secondary" hidden>Import history</button>
+            <button id="lastfm-stop" class="settings-secondary" hidden>Stop import</button>
+            <button id="lastfm-disconnect" class="settings-secondary" hidden>Disconnect</button>
+          </div>
+          <label id="lastfm-scrobbling-setting" class="account-details" hidden><input id="lastfm-scrobbling" type="checkbox"> Scrobble music to Last.fm</label>
+          <p id="lastfm-scrobble-message" class="account-details" role="status" hidden></p>
+          <p id="lastfm-progress" class="account-details" hidden></p>
+          <p id="lastfm-message" class="account-details" role="status" hidden></p>
+          <details id="lastfm-history" class="account-details" hidden>
+            <summary id="lastfm-history-title">Imported listens</summary>
+            <ul id="lastfm-recent"></ul>
+          </details>
+        </div>
+        <div class="account-card">
+          <div class="account-service">
+            <img class="account-icon account-spotify-icon" src="assets/spotify.svg" alt="" width="24" height="24">
+            <div>
+              <h5>Spotify</h5>
+              <p>Import listening history, liked songs, and playlists</p>
+            </div>
+          </div>
+          <span class="account-status" id="spotify-search-status">Search setup required</span>
+          <details class="account-details">
+            <summary>Spotify search credentials</summary>
+            <form id="spotify-search-credentials" autocomplete="off">
+              <fieldset>
+                <label>Client ID <input id="spotify-client-id" type="text" required spellcheck="false" autocapitalize="none"></label>
+                <label>Client secret <input id="spotify-client-secret" type="password" required></label>
+                <button class="settings-secondary" type="submit">Save credentials</button>
+              </fieldset>
+            </form>
+          </details>
+        </div>
+      </section>
+      <section class="accounts-category" aria-labelledby="accounts-videos-title">
+        <h4 id="accounts-videos-title">Videos</h4>
+        <p class="accounts-empty">No video integrations available yet.</p>
+      </section>
+      <section class="accounts-category" aria-labelledby="accounts-games-title">
+        <h4 id="accounts-games-title">Games</h4>
+        <div class="account-card">
+          <div class="account-service">
+            <img class="account-icon" src="assets/steam.svg" alt="" width="24" height="24">
+            <div>
+              <h5>Steam</h5>
+              <p>Import your local Steam library. Sign-in for more library details is planned.</p>
+            </div>
+          </div>
+          <span id="accounts-steam-status" class="account-status" role="status">Ready to import</span>
+          <div class="settings-actions account-actions">
+            <button id="accounts-steam-import" class="settings-secondary" data-steam-action="import">Import library</button>
+            <button id="accounts-steam-choose" class="settings-secondary" data-steam-action="choose">Choose library file…</button>
+          </div>
+        </div>
+      </section>
     </section>
     <section id="settings-theme" class="settings-section" aria-labelledby="theme-settings-title" hidden>
       <h3 id="theme-settings-title">Theme</h3>
@@ -175,6 +355,7 @@
         for="developer-refresh-enabled"><input type="checkbox" id="developer-refresh-enabled"><span>Developer
           mode<small>Show Refresh app and enable F12 to open or focus developer tools. Interface refreshes keep playback
             running.</small></span></label>
+      <label class="settings-toggle" for="developer-desktop-blur"><input type="checkbox" id="developer-desktop-blur"><span>Desktop blur on hover<small>Blur the display behind Mediation until the pointer leaves the window.</small></span></label>
       <label class="settings-toggle" for="developer-interface-font"><span>Interface font<small>SF Pro uses your locally installed font. Inter is bundled with the app.</small></span>
         <select id="developer-interface-font"><option value="inter">Inter</option><option value="sf-pro">SF Pro</option></select>
       </label>
@@ -182,8 +363,22 @@
       <label class="settings-toggle" for="developer-magic-action"><span>Magic wand action<small>Choose what the 🪄 button does.</small></span>
         <select id="developer-magic-action"><option value="signature-loading">Toggle signature loading</option><option value="none">No action</option></select>
       </label>
+      <section id="settings-developer-database" aria-labelledby="developer-database-title">
+        <h4 id="developer-database-title"><img src="assets/database.svg" alt="" width="24" height="24"> Database</h4>
+        <p>The app library uses SQLite. The local MusicBrainz snapshot uses PostgreSQL.</p>
+      </section>
     </section>
     <p id="settings-notice" role="status"></p>
+  </dialog>
+  <dialog id="spotify-match" aria-labelledby="spotify-match-heading">
+    <h3 id="spotify-match-heading">Was this the right Spotify match?</h3>
+    <p id="spotify-match-expected"></p>
+    <p id="spotify-match-found"></p>
+    <p id="spotify-match-error" role="alert"></p>
+    <div class="tag-editor-actions">
+      <button id="spotify-match-no" type="button">No</button>
+      <button id="spotify-match-yes" type="button">Yes, save match</button>
+    </div>
   </dialog>
   <footer class="player">
     <media-seek id="seek" min="0" max="1" step="any"
@@ -227,8 +422,8 @@
         <div class="volume-slider">
           <svg id="volume-meter" viewBox="0 0 100 22" aria-hidden="true" focusable="false">
             <defs>
-              <linearGradient id="volume-meter-fade-gradient" gradientUnits="userSpaceOnUse" x1="0" y1="0" x2="50" y2="0" spreadMethod="pad">
-                <stop offset="0" stop-color="white" stop-opacity="0.1" />
+              <linearGradient id="volume-meter-fade-gradient" gradientUnits="userSpaceOnUse" x1="0" y1="0" x2="66" y2="0" spreadMethod="pad">
+                <stop offset="0" stop-color="white" stop-opacity="0" />
                 <stop offset="1" stop-color="white" stop-opacity="1" />
               </linearGradient>
               <mask id="volume-meter-fade" maskUnits="userSpaceOnUse" x="0" y="0" width="100" height="22" mask-type="alpha">
@@ -243,25 +438,27 @@
           </svg>
           <input id="volume-control" type="range" min="0" max="100" value="100" aria-label="Volume">
         </div>
-      </div><button id="queue-toggle" title="Queue" aria-label="Show queue">☷</button></div>
+      </div><button id="lyrics-toggle" aria-controls="lyrics-panel" aria-expanded="false">Lyrics</button><button id="queue-toggle" title="Queue" aria-label="Show queue">☷</button></div>
   </footer>
   <dialog id="tag-editor" aria-labelledby="tag-editor-title">
     <form id="tag-editor-form">
       <div class="settings-heading"><h2 id="tag-editor-title">Edit tags</h2><button type="button" id="tag-editor-close" aria-label="Close tag editor">×</button></div>
       <p id="tag-editor-path"></p>
-      <p class="tag-editor-help">Changes are written to this audio file. Saving records the engine version and file hash, then makes the file read-only. µmedia can edit its own protected files. Blank disc/side fields may inherit from the folder name.</p>
+      <p class="tag-editor-help">Saving writes tags to this file, records the engine version and file hash, then makes the file read-only. µmedia can edit its own protected files. <span id="tag-editor-music-help">Blank disc/side fields may inherit from the folder name.</span></p>
       <fieldset id="tag-editor-fields" class="tag-fields">
         <label>Title<input data-tag="title" maxlength="2048"></label>
         <label>Artist<input data-tag="artist" maxlength="2048"></label>
-        <label>Album<input data-tag="album" maxlength="2048"></label>
-        <label>Album artist<input data-tag="albumArtist" maxlength="2048"></label>
+        <label data-tag-kind="music">Album<input data-tag="album" maxlength="2048"></label>
+        <label data-tag-kind="music">Album artist<input data-tag="albumArtist" maxlength="2048"></label>
         <label>Genre<input data-tag="genre" maxlength="2048"></label>
         <label>Year<input data-tag="year" type="number" min="1" max="9999" step="1"></label>
-        <label>Track number<input data-tag="trackNumber" type="number" min="1" max="4294967295" step="1"></label>
-        <label>Total tracks<input data-tag="trackTotal" type="number" min="1" max="4294967295" step="1"></label>
-        <label>Disc number<input data-tag="discNumber" type="number" min="1" max="4294967295" step="1"></label>
-        <label>Total discs<input data-tag="discTotal" type="number" min="1" max="4294967295" step="1"></label>
-        <label>Vinyl side<input data-tag="vinylSide" maxlength="1" pattern="[A-Za-z]" placeholder="A–Z"></label>
+        <label data-tag-kind="music">Track number<input data-tag="trackNumber" type="number" min="1" max="4294967295" step="1"></label>
+        <label data-tag-kind="music">Total tracks<input data-tag="trackTotal" type="number" min="1" max="4294967295" step="1"></label>
+        <label data-tag-kind="music">Disc number<input data-tag="discNumber" type="number" min="1" max="4294967295" step="1"></label>
+        <label data-tag-kind="music">Total discs<input data-tag="discTotal" type="number" min="1" max="4294967295" step="1"></label>
+        <label data-tag-kind="music">Vinyl side<input data-tag="vinylSide" maxlength="1" pattern="[A-Za-z]" placeholder="A–Z"></label>
+        <label data-tag-kind="video" hidden>Comment<input data-tag="comment" maxlength="2048"></label>
+        <label data-tag-kind="video" hidden>Description<input data-tag="description" maxlength="2048"></label>
       </fieldset>
       <section id="tag-editor-artwork" class="tag-artwork" aria-label="Embedded album art"></section>
       <label class="settings-toggle" for="tag-editor-undo"><input type="checkbox" id="tag-editor-undo"><span>Save an undo patch<small>Verify byte-for-byte restoration before committing this edit. Uses temporary disk space; the patch may be large.</small></span></label>
@@ -296,6 +493,9 @@
   <script src="../node_modules/animejs/dist/bundles/anime.umd.min.js"></script>
   <script src="play-pause.js"></script>
   <script src="grid-reflow.js"></script>
+  <script src="../node_modules/.cache/mumedia/virtual-core.js"></script>
+  <script src="album-grid.js"></script>
+  <script src="scrobble-library.js"></script>
   <script src="search-transition.js"></script>
   <script src="playback-shortcuts.js"></script>
   <script src="media-seek.js"></script>
@@ -305,6 +505,7 @@
   <script src="tag-artwork.js"></script>
   <script src="tag-editor.js"></script>
   <script src="batch-tag-editor.js"></script>
+  <script src="lyrics.js"></script>
   <script src="renderer.js"></script>
   <script src="signatures.js"></script>
 </body>

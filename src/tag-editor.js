@@ -1,5 +1,6 @@
 function createTagEditor({dialog,api,onSaved=()=>{},notice=()=>{}}){
   const find=id=>dialog.querySelector('#tag-editor-'+id),form=find('form'),fields=[...dialog.querySelectorAll('[data-tag]')];
+  const kindFields=[...dialog.querySelectorAll('[data-tag-kind]')];
   const artwork=createTagArtwork(find('artwork'),api);
   let current=null,details=null,generation=0,busy=false,writing=false,origin=null,destroyed=false;
   function controls(){
@@ -14,9 +15,16 @@ function createTagEditor({dialog,api,onSaved=()=>{},notice=()=>{}}){
     if(writing||destroyed)return;
     origin=dialog.open?origin:dialog.ownerDocument.activeElement;
     current=item;details=null;const token=++generation;busy=true;
+    const kind=item.kind==='video'?'video':'music';
+    for(const label of kindFields){
+      label.hidden=label.dataset.tagKind!==kind;
+      label.querySelector('input').disabled=label.hidden;
+    }
+    find('music-help').hidden=kind!=='music';
+    find('artwork').hidden=kind!=='music';
     form.reset();find('path').textContent=item.path;find('error').textContent='';find('status').textContent='Reading file tags…';find('patches').replaceChildren();controls();
     if(!dialog.open)dialog.showModal();
-    artwork.setItems([]);artwork.setItems([item]);
+    artwork.setItems([]);if(kind==='music')artwork.setItems([item]);
     try{
       const value=await api.readTags(item.id);
       if(destroyed||token!==generation)return;
@@ -29,7 +37,7 @@ function createTagEditor({dialog,api,onSaved=()=>{},notice=()=>{}}){
       }
       if(!value.undoPatches.length){const option=dialog.ownerDocument.createElement('option');option.textContent='No matching undo patches';option.value='';find('patches').append(option);}
       const stamp=value.tagging?.stamp;
-      find('status').textContent=(stamp?'Engine '+stamp.engineVersion+' · '+new Date(stamp.processedAt).toLocaleString()+' · SHA-256 '+stamp.sha256.slice(0,12)+'. ':'Not yet tracked. ')+(!value.writable?'This file cannot be edited (unsupported format or no matching stamp for this read-only file).':value.managedReadOnly?'Protected by µmedia. It will be re-locked after saving.':'Saving will track and protect this file.');
+      find('status').textContent=(stamp?'Engine '+stamp.engineVersion+' · '+new Date(stamp.processedAt).toLocaleString()+' · SHA-256 '+stamp.sha256.slice(0,12)+'. ':'Not yet tracked. ')+(!value.writable?(value.writeUnavailable||'This file cannot be edited (unsupported format or no matching stamp for this read-only file).'):value.managedReadOnly?'Protected by µmedia. It will be re-locked after saving.':'Saving will track and protect this file.');
     }catch(error){if(token===generation)find('error').textContent=error.message;}
     finally{if(token===generation){busy=false;controls();if(details?.writable)fields[0].focus();}}
   }
@@ -40,7 +48,7 @@ function createTagEditor({dialog,api,onSaved=()=>{},notice=()=>{}}){
   find('folder').onclick=async()=>{try{await api.openTagPatches();}catch(error){find('error').textContent=error.message;}};
   form.onsubmit=async event=>{
     event.preventDefault();if(busy||!details?.writable||!form.reportValidity())return;
-    const tags={};for(const input of fields)tags[input.dataset.tag]=input.value.trim()===''?null:input.type==='number'?input.valueAsNumber:input.value.trim();
+    const tags={};for(const input of fields)if(!input.disabled)tags[input.dataset.tag]=input.value.trim()===''?null:input.type==='number'?input.valueAsNumber:input.value.trim();
     const id=current.id;writing=busy=true;controls();find('error').textContent='';find('status').textContent=find('undo').checked?'Saving tags and verifying the undo patch…':'Saving tags…';
     try{
       const result=await api.saveTags({id,expectedSha256:details.sha256,tags,saveUndoPatch:find('undo').checked});

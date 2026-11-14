@@ -1,6 +1,6 @@
 // HSV saturation and value multipliers. Keep the original startup color unchanged.
-const BORDER_SATURATION=0.65;
-const BORDER_BRIGHTNESS=0.7;
+const BORDER_SATURATION=0.62;
+const BORDER_BRIGHTNESS=0.58;
 
 function normalizeAccent(color){
   const hex=String(color).replace(/^#/,'');

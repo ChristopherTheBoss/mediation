@@ -3,6 +3,7 @@ pub mod artwork;
 pub mod cover_palette;
 pub mod file_edit;
 pub mod keyvalues;
+mod matroska;
 pub mod metadata;
 pub mod models;
 pub mod paths;

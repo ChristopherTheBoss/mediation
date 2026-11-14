@@ -13,6 +13,41 @@ pub struct State {
     pub dll: String,
 }
 
+#[derive(Debug, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct LastFmListen {
+    pub played_at: i64,
+    pub title: String,
+    pub artist: String,
+    pub album: String,
+    pub track_mbid: String,
+    pub artist_mbid: String,
+    pub album_mbid: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub lastfm_album_id: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub lastfm_track_url: Option<String>,
+}
+
+#[derive(Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct LastFmHistory {
+    pub count: i64,
+    pub imported_through: Option<i64>,
+    pub recent: Vec<LastFmListen>,
+    pub checkpoint: Option<LastFmCheckpoint>,
+}
+
+#[derive(Debug, Serialize, Deserialize)]
+pub struct LastFmCheckpoint {
+    pub from: i64,
+    pub page: i64,
+    pub length: i64,
+    pub first: LastFmListen,
+    pub last: LastFmListen,
+    pub total: Option<i64>,
+}
+
 /// Common tag names shared by ID3, Vorbis comments and MP4 metadata.
 #[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq)]
 #[serde(default, rename_all = "camelCase")]
@@ -27,6 +62,10 @@ pub struct MediaTags {
     pub album_artist: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub genre: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub comment: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub description: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub year: Option<u32>,
     #[serde(skip_serializing_if = "Option::is_none")]

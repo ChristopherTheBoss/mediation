@@ -2,7 +2,7 @@
 // journey between layouts is animated, separately from cover hover transforms.
 // Normal speed is 1; use 10 to inspect the full sequence at one-tenth speed.
 const GRID_REFLOW_MOTION={duration:400,rowStagger:60,timeScale:1,easing:'cubic-bezier(.2,.8,.2,1)'};
-function createGridReflow({grid,scroll,isEnabled=()=>true}){
+function createGridReflow({grid,scroll,isEnabled=()=>true, getTiles=()=>null}){
   const reduced=window.matchMedia?.('(prefers-reduced-motion: reduce)');
   let states=new Map(),frame=null,destroyed=false;
   function matrix(node){
@@ -15,34 +15,57 @@ function createGridReflow({grid,scroll,isEnabled=()=>true}){
     for(const state of states.values()){state.animation?.cancel();state.fade?.cancel();}
     states.clear();
   }
-  function refresh(){
+  function measure(node,viewport,scrollLeft,scrollTop,m){
+    const bounds=node.getBoundingClientRect();
+    return {x:bounds.left-m.e-viewport.left+scrollLeft,y:bounds.top-m.f-viewport.top+scrollTop,width:bounds.width/m.a,height:bounds.height/m.d};
+  }
+  const identity={a:1,d:1,e:0,f:0};
+  function prime(){
+    if(destroyed||!isEnabled()||document.hidden)return;
+    const tiles=getTiles();
+    if(!tiles)return;
+    const viewport=scroll.getBoundingClientRect(),scrollLeft=scroll.scrollLeft,scrollTop=scroll.scrollTop;
+    const next=new Map();
+    for(const node of tiles){
+      if(node.hidden)continue;
+      next.set(node,states.get(node)||{rect:measure(node,viewport,scrollLeft,scrollTop,identity)});
+    }
+    discardOutside(next);
+  }
+  function discardOutside(next){
+    for(const [node,state] of states)if(!next.has(node)){state.animation?.cancel();state.fade?.cancel();}
+    states=next;
+  }
+  function refresh({scrollDelta=0}={}){
     if(destroyed)return;
     if(!isEnabled()||document.hidden){reset();return;}
     const viewport=scroll.getBoundingClientRect(),next=new Map(),changes=[];
+    const scrollLeft=scroll.scrollLeft,scrollTop=scroll.scrollTop,viewportBottom=scrollTop+scroll.clientHeight;
     // Read all geometry before writing animation effects. Coordinates stay in
     // scroll-content space, so scrolling is never mistaken for a grid reflow.
-    for(const node of grid.children){
-      if(node.hidden)continue;
-      const previous=states.get(node),m=previous?.animation?matrix(node):{a:1,d:1,e:0,f:0};
-      const bounds=node.getBoundingClientRect();
-      const rect={x:bounds.left-m.e-viewport.left+scroll.scrollLeft,y:bounds.top-m.f-viewport.top+scroll.scrollTop,width:bounds.width/m.a,height:bounds.height/m.d};
+    const tiles=getTiles();
+    if(tiles){for(const node of tiles)readTile(node);}
+    else{for(let node=grid.firstElementChild;node;node=node.nextElementSibling)readTile(node);}
+    function readTile(node){
+      if(node.hidden)return;
+      const previous=states.get(node),m=previous?.animation?matrix(node):identity;
+      const rect=measure(node,viewport,scrollLeft,scrollTop,m);
       const state={rect,animation:previous?.animation||null,fade:previous?.fade||null,fadeTiming:previous?.fadeTiming||null};next.set(node,state);
-      if(!previous)continue;
+      if(!previous)return;
       const old=previous.rect;
-      const changed=['x','y','width','height'].some(key=>Math.abs(rect[key]-old[key])>.25);
-      if(!changed)continue;
-      const from={x:old.x+m.e,y:old.y+m.f,width:old.width*m.a,height:old.height*m.d};
-      const dx=rect.x-old.x,dy=rect.y-old.y;
+      const dx=rect.x-old.x,dy=rect.y-old.y-scrollDelta;
+      const changed=[dx,dy,rect.width-old.width,rect.height-old.height].some(delta=>Math.abs(delta)>.25);
+      if(!changed)return;
+      const from={x:old.x+m.e,y:old.y+m.f+scrollDelta,width:old.width*m.a,height:old.height*m.d};
       const crossing=dx*dy<0&&Math.abs(dx)>Math.min(old.width,rect.width)/2&&Math.abs(dy)>Math.min(old.height,rect.height)/2;
       const opacity=previous.fade?parseFloat(getComputedStyle(node).opacity):1;
       const fadeTime=Number(previous.fade?.currentTime)||0;
-      const visible=Math.max(from.y+from.height,rect.y+rect.height)>=scroll.scrollTop&&Math.min(from.y,rect.y)<=scroll.scrollTop+scroll.clientHeight;
+      const visible=Math.max(from.y+from.height,rect.y+rect.height)>=scrollTop&&Math.min(from.y,rect.y)<=viewportBottom;
       const animate=!reduced?.matches&&visible&&!!node.animate&&[from.width,from.height,rect.width,rect.height].every(value=>value>0);
       const startFade=animate&&crossing&&(!state.fade||fadeTime>=state.fadeTiming.revealStart);
       changes.push({node,state,from,animate,startFade,fadeTime,opacity:Number.isFinite(opacity)?opacity:1});
     }
-    for(const [node,state] of states)if(!next.has(node)){state.animation?.cancel();state.fade?.cancel();}
-    states=next;
+    discardOutside(next);
     // Fade every departing cover immediately. Only the reveal is staggered,
     // ordered by destination row rather than DOM order or travel direction.
     const rows=[];
@@ -125,5 +148,5 @@ function createGridReflow({grid,scroll,isEnabled=()=>true}){
   if(!observer)window.addEventListener('resize',schedule);
   reduced?.addEventListener('change',preferenceChanged);
   document.addEventListener('visibilitychange',visibilityChanged);
-  return {refresh,reset,destroy(){destroyed=true;reset();observer?.disconnect();window.removeEventListener('resize',schedule);reduced?.removeEventListener('change',preferenceChanged);document.removeEventListener('visibilitychange',visibilityChanged);}};
+  return {refresh,prime,reset,destroy(){destroyed=true;reset();observer?.disconnect();window.removeEventListener('resize',schedule);reduced?.removeEventListener('change',preferenceChanged);document.removeEventListener('visibilitychange',visibilityChanged);}};
 }

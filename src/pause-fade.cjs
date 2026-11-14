@@ -21,13 +21,13 @@ class PauseFade {
     this.pending=null;
     this.cancel(fade.timer);
     try {if(pause)this.command('set','pause',fade.direction==='in'?'no':'yes');}
-    finally {try{this.clearAudioFade();}finally{this.command('set','speed',fade.speed);}}
+    finally {try{this.clearAudioFade();}finally{this.command('set','speed',fade.nextSpeed??fade.speed);}}
   }
   toggle() {
     let interruptedVolume=null,initialGain=null,interruptedSpeed=null,initialSpeed=null;
     if(this.pending?.direction==='in'){
       interruptedVolume=this.pending.volume;
-      interruptedSpeed=this.pending.speed;
+      interruptedSpeed=this.pending.nextSpeed??this.pending.speed;
       initialSpeed=Number(this.get('speed'))||MIN_SPEED;
       initialGain=this.audioGain(this.pending);
       this.cancel(this.pending.timer);
@@ -57,7 +57,7 @@ class PauseFade {
         if(progress===1){
           // Pause before seeking so no audio escapes while restoring the gain.
           this.command('set','pause','yes');
-          this.command('set','speed',fade.speed);
+          this.command('set','speed',fade.nextSpeed??fade.speed);
           let seeked=false;
           try {
             if(this.get('seekable')!=='no'){
@@ -157,6 +157,11 @@ class PauseFade {
     // Only explicit user volume changes touch mpv's volume property. afade
     // applies its envelope to audio samples independently of the volume slider.
     this.command('set','volume',value);
+  }
+  setSpeed(value) {
+    // Let the current envelope finish with the speed used to calculate its media distance.
+    if(this.pending)this.pending.nextSpeed=value;
+    else this.command('set','speed',value);
   }
   state(value) {
     if(this.pending?.direction==='in')return {...value,paused:false,volume:this.pending.volume};

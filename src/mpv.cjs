@@ -36,6 +36,7 @@ class Mpv extends EventEmitter {
     const [operation,name,value]=args;
     if(operation==='cycle'&&name==='pause')return this.togglePause();
     if(operation==='set'&&name==='volume')return this.pauseFade.setVolume(Number(value));
+    if(operation==='set'&&name==='speed')return this.pauseFade.setSpeed(Number(value));
     if(['loadfile','stop','seek'].includes(operation)||(operation==='set'&&name==='pause'))
       this.pauseFade?.restore({pause:operation==='seek'});
     return this.rawCommand(...args);
@@ -50,6 +51,7 @@ class Mpv extends EventEmitter {
       for(let i=0;i<100;i++) {
         const ev=this.koffi.decode(this.api.wait(this.ctx,0),this.eventType);
         if(ev.event_id===0) break;
+        if(ev.event_id===8)this.emit('file-loaded',this.get('path'));
         if(ev.event_id===7 && ev.data) {
           const end=this.koffi.decode(ev.data,this.endType);
           if(end.reason===0){this.pauseFade?.restore();this.emit('ended');}

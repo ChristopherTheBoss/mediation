@@ -28,6 +28,8 @@ Title and track-number fields stay unique unless explicitly changed. With every 
 
 ## Using the editor
 
+Right-click a video card, a video in the queue, or the currently playing video title to open its tags. The video form exposes title, artist, genre, year, comment, and description, with the same read-only protection and optional verified undo patches used for music. MKV editing uses MKVToolNix to update a staged copy without remuxing. Put `mkvextract` and `mkvpropedit` on `PATH`, install MKVToolNix to its standard Windows location, or place the portable tools in `native/mkvtoolnix/`. `ffprobe` on `PATH` reads and verifies MKV metadata and can inspect other indexed video containers. MP4, M4V, and compatible MOV files use the built-in tag writer. Use **Rescan** in Library settings to refresh metadata for videos that were already indexed.
+
 1. Right-click a track in an album track list, or a music tile in Everything/Favorites. The held context menu also offers **Edit tags…**. Right-clicking an album cover still opens its track list.
 2. Edit title, artist, album, album artist, genre, year, track number/total, disc number/total, or vinyl side (A–Z with a track number).
 3. Optionally enable **Save an undo patch**, then **Save tags**. The checkbox starts with the preference from **Settings → Music → Save undo patches by default**, initially disabled.
@@ -83,6 +85,37 @@ Files are named `<edited-sha256>-<original-sha256>.mupatch`, with lowercase 64-c
 | Remainder | Binary librsync reverse delta |
 
 The header has `version: 1`, `algorithm: "librsync-md4-v1"`, `originalSha256`, `editedSha256`, `payloadSha256`, `originalBytes`, `editedBytes`, `payloadBytes`, `originalName` (display basename), and `createdAt` (Unix milliseconds). It contains no absolute source path. Unexpected header fields/versions, inconsistent sizes, and filename/header mismatches are rejected. The librsync signature uses 16,384-byte blocks and 16-byte MD4 block checksums; the container's integrity checks remain SHA-256.
+
+## MusicBrainz matching
+
+The matcher queries the local MusicBrainz snapshot and returns ranked candidates for the artist, album, and recording. It resolves supplied MBIDs, including redirects. For name-based lookups it uses the raw and parsed names, then checks the candidates against the available credits and release context. Each result lists the evidence that contributed to its score. A close tie or an unresolved recording variant goes to review.
+
+Run the read-only matcher from the repository root with the MusicBrainz server running. Pass JSON on standard input or provide a JSON filename after the MusicBrainz directory.
+
+~~~powershell
+'{"artist":"Pixies","album":"Surfer Rosa","title":"Where Is My Mind?"}' |
+  node scripts/match-musicbrainz.cjs 'H:\mediation\music'
+~~~
+
+Optional fields include `artistMbid`, `albumMbid`, `trackMbid`, `albumArtist`, `releaseYear`, `discNumber`, `trackNumber`, and `durationMs`. `albumMbid` can refer to a release or release group. `trackMbid` can refer to a recording or a track on a specific release. Several appearances can point to one recording. The CLI returns suggestions for inspection and uses PowerShell 7 to call the snapshot's connection script.
+
+Pass a JSON array to match several inputs in one run. Results come back in input order. The batch reuses artist and album queries when their input context agrees, and indexes each resolved album's track list in memory. It tries exact titles first, then treats a standalone `&` and `and` as equivalent within that album. Existing MBID resolution and catalog searches handle unresolved inputs. Very large track lists use the catalog search directly.
+
+Pass `--lastfm-catalog data/lastfm-catalog.sqlite` to save matches to a separate SQLite file and include Last.fm links in the output. Supply `lastfmAlbumId` and `lastfmTrackUrl` if available. The catalog exposes confirmed album IDs through `lastfm_album_ids` and can associate several Last.fm album IDs with a MusicBrainz release group. Artist and track links can be generated from the original Last.fm artist and title, with a returned track URL taking precedence. Importing scrobbles keeps those optional fields when Last.fm supplies them. Entries without an album ID stay unset until a source provides one, such as `album.getInfo`.
+
+When the supplied album and release-track IDs point to different editions, the matcher checks whether the track's recording appears on the supplied edition or anywhere in its release group. It stores that distinction in `albumAlignment` and flags an album conflict if the recording has no listing in the supplied group.
+
+To match existing scrobbles directly, add `--lastfm-history data/library.sqlite` alongside the catalog option. The matcher opens the history read-only, groups repeated plays, and saves results in batches. Add `--resume` to skip inputs already saved in the catalog. The command prints progress as each batch is committed.
+
+The default edition is the earliest official release on audio CD or Digital Media by the dates in the local MusicBrainz snapshot. Audio CD variants and CD layers of hybrid discs qualify. This rule uses the published format, since an audio CD can contain a recording made on analog tape. If the group has neither format, the matcher uses its earliest official edition. For editions tied on date, it prefers the user's country (`--country US` by default), then the first credited artist's country of origin if known. It then prefers the edition containing more distinct, confidently matched recordings from the album's scrobbles. An album with no official release has no default.
+
+When sorting release dates, use the midpoint of a known month (round down when it falls between two days), or July 2 when only the year is known. If two dates land on the same day, prefer the more specific source date before applying country preferences. A release with several regional dates uses the earliest one under the same rule. Display and store the source date at its original precision. Undated releases sort last among editions of the same format preference.
+
+The CLI includes the choice in `defaultEdition`. Saved catalogs expose it in `musicbrainz_default_editions`. The `lastfm_default_edition_tracks` view provides a release-track ID when a confirmed recording appears exactly once on that edition. Source matches and supplied release-track IDs remain available in `lastfm_matches`. To update only the edition choices for an existing catalog:
+
+~~~powershell
+node scripts/match-musicbrainz.cjs 'C:\mediation\music' --lastfm-catalog data/lastfm-catalog.sqlite --default-editions-only --country US
+~~~
 
 ## Code and checks
 

@@ -4,7 +4,7 @@ const fs=require('node:fs');
 const path=require('node:path');
 const {JSDOM}=require('jsdom');
 
-function fixture(t,{timeScale=null}={}){
+function fixture(t,{timeScale=null,getTiles}={}){
   const dom=new JSDOM('<main><div id="grid"><article></article></div></main>',{runScripts:'outside-only',pretendToBeVisual:true});
   t.after(()=>dom.window.close());
   const w=dom.window,d=w.document,scroll=d.querySelector('main'),grid=d.querySelector('#grid'),node=d.querySelector('article');
@@ -34,7 +34,7 @@ function fixture(t,{timeScale=null}={}){
   }
   setupTile(node,{x:200,y:0,width:150,height:180});
   w.eval(fs.readFileSync(path.join(__dirname,'../src/grid-reflow.js'),'utf8')+(timeScale===null?'':`\nGRID_REFLOW_MOTION.timeScale=${timeScale};`));
-  const controller=w.createGridReflow({grid,scroll,isEnabled:()=>enabled});controller.refresh();
+  const controller=w.createGridReflow({grid,scroll,isEnabled:()=>enabled,getTiles});controller.refresh();
   return {w,scroll,grid,node,controller,animations,addTile(layout){return setupTile(grid.appendChild(d.createElement('article')),layout);},get moves(){return animations.filter(a=>a.type==='move');},get fades(){return animations.filter(a=>a.type==='fade');},resize:()=>resize(),reduced:()=>{reduced=true;preference();},disable:()=>{enabled=false;controller.refresh();},get disconnected(){return disconnected;}};
 }
 
@@ -46,6 +46,28 @@ test('same-row FLIP animates position and size without replacing the tile',t=>{
   assert.equal(a.options.duration,400);assert.equal(f.grid.firstChild,f.node);
   f.resize();assert.equal(f.moves.length,1);
   a.onfinish();assert.equal(a.cancelled,true);assert.equal(f.node.active,null);
+});
+
+test('resize measures only buffered tiles and primes new tiles when the buffer moves',t=>{
+  let tiles=[];
+  const f=fixture(t,{getTiles:()=>tiles});
+  const other=f.addTile({x:0,y:1300,width:150,height:180});
+  const measure=other.getBoundingClientRect;
+  let reads=0;
+  other.getBoundingClientRect=()=>{reads++;return measure();};
+  tiles=[f.node];
+  f.controller.prime();
+  f.node.layout={x:170,y:0,width:100,height:120};
+  f.resize();
+  assert.equal(reads,0);
+  assert.equal(f.moves.length,1);
+  tiles=[other];
+  f.controller.prime();
+  assert.equal(reads,1);
+  assert.equal(f.moves[0].cancelled,true);
+  f.resize();
+  assert.equal(reads,2);
+  assert.equal(f.moves.length,1,'a newly buffered tile does not animate from stale geometry');
 });
 
 test('continuous same-row resizing retargets from the visible intermediate geometry',t=>{

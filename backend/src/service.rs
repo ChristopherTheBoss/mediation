@@ -1,5 +1,9 @@
 //! Small, explicit command surface shared by the desktop adapter and tests.
-use crate::{models::Snapshot, scanner, steam, store::Store};
+use crate::{
+    models::{LastFmCheckpoint, LastFmListen, Snapshot},
+    scanner, steam,
+    store::Store,
+};
 use anyhow::{Context, Result, bail};
 use serde::Deserialize;
 use serde_json::{Value, json};
@@ -29,6 +33,11 @@ struct Favorite {
     id: String,
 }
 #[derive(Deserialize)]
+struct Lyrics {
+    id: String,
+    text: String,
+}
+#[derive(Deserialize)]
 struct Playback {
     positions: BTreeMap<String, f64>,
     #[serde(default, rename = "positionSavedAt")]
@@ -38,6 +47,21 @@ struct Playback {
 #[derive(Deserialize)]
 struct SteamFile {
     file: String,
+}
+#[derive(Deserialize)]
+struct LastFmAccount {
+    account: String,
+}
+#[derive(Deserialize)]
+struct LastFmPage {
+    account: String,
+    listens: Vec<LastFmListen>,
+    checkpoint: Option<LastFmCheckpoint>,
+}
+#[derive(Deserialize)]
+struct LastFmImport {
+    account: String,
+    through: i64,
 }
 #[derive(Deserialize)]
 struct Setting {
@@ -82,6 +106,18 @@ impl Service {
 
     pub fn dispatch(&self, method: &str, params: Value) -> Result<Value> {
         match method {
+            "lyrics.get" => {
+                let input: Favorite = serde_json::from_value(params)?;
+                Ok(json!(self.store.lyrics(&input.id)?))
+            }
+            "lyrics.save" => {
+                let input: Lyrics = serde_json::from_value(params)?;
+                if input.text.encode_utf16().count() > 65_536 {
+                    bail!("Lyrics are limited to 65,536 characters");
+                }
+                self.store.save_lyrics(&input.id, &input.text)?;
+                Ok(Value::Null)
+            }
             "palette.generate" => crate::cover_palette::request(
                 &self.artwork_directory,
                 &self.palette_directory,
@@ -89,10 +125,11 @@ impl Service {
             ),
             "metadata.read" => {
                 let input: Favorite = serde_json::from_value(params)?;
-                let item = self.editable_music(&input.id)?;
+                let item = self.editable_media(&input.id, false)?;
                 let stamp = self.store.tag_stamp(&input.id)?;
                 let mut result = serde_json::to_value(crate::tag_editor::details(
                     Path::new(&item.path),
+                    item.kind == "music",
                     &self.patch_directory,
                     self.store.setting("music_save_undo_patch")?.as_deref() == Some("1"),
                     stamp.as_ref().map(|stamp| stamp.sha256.as_str()),
@@ -103,10 +140,11 @@ impl Service {
             }
             "metadata.save" => {
                 let input: EditTags = serde_json::from_value(params)?;
-                let item = self.editable_music(&input.id)?;
+                let item = self.editable_media(&input.id, false)?;
                 let stamp = self.store.tag_stamp(&input.id)?;
                 let saved = crate::tag_editor::save(
                     Path::new(&item.path),
+                    item.kind == "music",
                     &self.patch_directory,
                     &input.expected_sha256,
                     input.tags,
@@ -124,7 +162,7 @@ impl Service {
             }
             "metadata.restore" => {
                 let input: RestoreTags = serde_json::from_value(params)?;
-                let item = self.editable_music(&input.id)?;
+                let item = self.editable_media(&input.id, false)?;
                 let stamp = self.store.tag_stamp(&input.id)?;
                 crate::tag_editor::restore(
                     Path::new(&item.path),
@@ -167,7 +205,7 @@ impl Service {
             }
             "artwork.inspect" => {
                 let input: Favorite = serde_json::from_value(params)?;
-                let item = self.editable_music(&input.id)?;
+                let item = self.editable_media(&input.id, true)?;
                 Ok(serde_json::to_value(crate::artwork::inspect(
                     Path::new(&item.path),
                     &self.artwork_directory,
@@ -243,7 +281,9 @@ impl Service {
                 let input: Setting = serde_json::from_value(params)?;
                 let value = match input.key.as_str() {
                     "developer_refresh_button"
+                    | "developer_desktop_blur"
                     | "music_pad_track_numbers"
+                    | "music_show_scrobbles"
                     | "music_save_undo_patch" => {
                         if input.value.as_bool().context("Setting must be a boolean")? {
                             "1".to_owned()
@@ -264,6 +304,29 @@ impl Service {
                 self.store.set_setting(&input.key, &value)?;
                 Ok(serde_json::to_value(self.store.snapshot()?)?)
             }
+            "lastfm.history" => {
+                let input: LastFmAccount = serde_json::from_value(params)?;
+                Ok(serde_json::to_value(
+                    self.store.lastfm_history(&input.account)?,
+                )?)
+            }
+            "lastfm.append" => {
+                let input: LastFmPage = serde_json::from_value(params)?;
+                self.store.save_lastfm_listens(
+                    &input.account,
+                    &input.listens,
+                    input.checkpoint.as_ref(),
+                )?;
+                Ok(Value::Null)
+            }
+            "lastfm.finish" => {
+                let input: LastFmImport = serde_json::from_value(params)?;
+                self.store
+                    .finish_lastfm_import(&input.account, input.through)?;
+                Ok(serde_json::to_value(
+                    self.store.lastfm_history(&input.account)?,
+                )?)
+            }
             "steam.discover" => Ok(serde_json::to_value(steam::discover())?),
             "steam.import" => {
                 let input: SteamFile = serde_json::from_value(params)?;
@@ -277,13 +340,13 @@ impl Service {
         }
     }
 
-    fn editable_music(&self, id: &str) -> Result<crate::models::Media> {
+    fn editable_media(&self, id: &str, music_only: bool) -> Result<crate::models::Media> {
         let item = self
             .store
             .media()?
             .into_iter()
-            .find(|item| item.id == id && item.kind == "music")
-            .context("Unknown music item")?;
+            .find(|item| item.id == id && (item.kind == "music" || (!music_only && item.kind == "video")))
+            .context(if music_only { "Unknown music item" } else { "Unknown media item" })?;
         let roots = self.store.state()?.folders;
         let root = roots
             .iter()
@@ -293,7 +356,7 @@ impl Service {
         let mut path = Path::new(&item.path);
         while crate::paths::key(path) != crate::paths::key(Path::new(root)) {
             ensure_not_symlink(path)?;
-            path = path.parent().context("Invalid music path")?;
+            path = path.parent().context("Invalid media path")?;
         }
         Ok(item)
     }

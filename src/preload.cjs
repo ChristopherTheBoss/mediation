@@ -2,21 +2,47 @@
 const {contextBridge,ipcRenderer}=require('electron');
 const invoke=async(channel,...args)=>{const result=await ipcRenderer.invoke(channel,...args);if(!result.ok) throw new Error(result.error);return result.value;};
 contextBridge.exposeInMainWorld('reel',{
+  isWindows11:process.argv.includes('--mumedia-windows-11'),
   importSteam:()=>invoke('games:import'),chooseSteam:()=>invoke('games:choose'),launchGame:id=>invoke('games:launch',id),
+  lastFmStatus:()=>invoke('lastfm:status'),
+  configureLastFm:(key,secret)=>invoke('lastfm:configure',key,secret),
+  connectLastFm:manual=>invoke('lastfm:connect',manual===true),
+  finishLastFm:()=>invoke('lastfm:finish'),
+  cancelLastFmApproval:()=>invoke('lastfm:cancel-approval'),
+  disconnectLastFm:()=>invoke('lastfm:disconnect'),
+  syncLastFm:()=>invoke('lastfm:sync'),
+  setLastFmScrobbling:enabled=>invoke('lastfm:scrobbling',enabled),
+  stopLastFm:()=>invoke('lastfm:stop'),
   windowControl:action=>invoke('window:control',action),
   openCanvas:()=>invoke('developer:open'),
+  setDesktopBlur:enabled=>invoke('developer:desktop-blur',enabled),
   openDevTools:()=>invoke('developer:tools'),
   openAnimationDesigner:()=>invoke('developer:designer'),
   setRefreshButton:enabled=>invoke('developer:refresh-toggle',enabled),
   setForceSrgb:enabled=>invoke('developer:srgb-toggle',enabled),
   setTrackNumberPadding:enabled=>invoke('music:padding-toggle',enabled),
+  setScrobbleDisplay:enabled=>invoke('music:scrobbles-toggle',enabled),
+  scrobbleLibrary:()=>invoke('music:scrobble-library'),
+  scrobbleCover:(album,release,cacheOnly)=>invoke('music:scrobble-cover',album,release,cacheOnly),
+  openSpotifyAlbum:id=>invoke('music:open-spotify-album',id),
+  spotifySearchStatus:()=>invoke('spotify:search-status'),
+  configureSpotifySearch:(id,secret)=>invoke('spotify:configure-search',id,secret),
+  findSpotifyMatch:(album,track)=>invoke('spotify:find-and-open',album,track),
+  confirmSpotifyMatch:(token,accepted)=>invoke('spotify:confirm-match',token,accepted),
+  prefetchScrobbleCover:(album,release)=>invoke('music:prefetch-scrobble-cover',album,release),
+  cancelScrobblePrefetch:()=>invoke('music:cancel-scrobble-prefetch'),
   setMediaBreak:milliseconds=>invoke('music:media-break',milliseconds),
   refreshInterface:()=>invoke('developer:refresh'),
   restartApplication:()=>invoke('developer:restart'),
   artwork:id=>invoke('artwork:get',id),
+  videoThumbnail:id=>invoke('artwork:video-thumbnail',id),
   coverPalette:id=>invoke('artwork:palette',id),
   waveform:id=>invoke('waveform:get',id),
   readTags:id=>invoke('metadata:read',id),
+  readLyrics:id=>invoke('lyrics:get',id),
+  fetchLyrics:id=>invoke('lyrics:fetch',id),
+  saveLyrics:(id,text)=>invoke('lyrics:save',id,text),
+  setLyricsPitch:id=>invoke('lyrics:pitch',id),
   analyzeEmbeddedArtwork:ids=>invoke('metadata:artwork',ids),
   cancelEmbeddedArtwork:()=>invoke('metadata:artwork-cancel'),
   saveTags:edit=>invoke('metadata:save',edit),
@@ -28,7 +54,7 @@ contextBridge.exposeInMainWorld('reel',{
   chooseEngine:()=>invoke('engine:choose'),play:(id,ids)=>invoke('player:play',id,ids),
   control:(action,value)=>invoke('player:control',action,value),
   subscribe:(channel,callback)=>{
-    if(!['library','playback','notice','window-state','playback-shortcut'].includes(channel)) throw new Error('Unsupported event');
+    if(!['library','playback','notice','window-state','playback-shortcut','lastfm-status','scrobble-library-changed'].includes(channel)) throw new Error('Unsupported event');
     const handler=(_event,data)=>callback(data);ipcRenderer.on(channel,handler);
     return ()=>ipcRenderer.removeListener(channel,handler);
   }

@@ -49,3 +49,11 @@ Editor problems, desired workflows, workarounds, and external reports. Keep thes
 - **Desired behavior:** Apply an inner shadow directly to SVG paths and shapes, following their actual geometry, with controls for offset, blur, spread, color, and opacity. Prefer a concise built-in operation over manually assembling a filter chain for each effect.
 - **Investigate:** Existing SVG/CSS capabilities, reusable filter approaches, and relevant standards proposals or upstream feature requests. Distinguish an effect achievable through filter composition from convenient native syntax.
 - **Scope:** Tooling/web-platform proposal only; no application changes or upstream report yet.
+
+## T007 — Built-in random integers and booleans in JavaScript
+
+- **Recorded:** 2026-11-13
+- **Status:** Feature proposal.
+- **Desired behavior:** Provide `Integer.random(min?, max?)` to generate a uniformly distributed random integer with optional lower and upper bounds. Both bounds are inclusive.
+- **Coin toss:** `Boolean.random()` returns `false` or `true` with equal probability.
+- **Open questions:** Define the default bounds for `Integer.random()` and how it interprets a single argument.

@@ -543,7 +543,7 @@ fn v2_upgrade_and_metadata_rescans_preserve_identity_and_saved_state() {
         connection
             .query_row("PRAGMA user_version", [], |row| row.get::<_, i64>(0))
             .unwrap(),
-        4
+        5
     );
     assert_eq!(
         connection

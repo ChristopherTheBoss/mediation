@@ -90,6 +90,10 @@
     blur(){this._input.blur();}
     cancel(){this._cancel();}
     _emit(type){this.dispatchEvent(new Event(type,{bubbles:true,composed:true}));}
+    _emitDrag(phase,event){
+      const detail={phase,x:event.clientX,at:event.timeStamp,position:this.valueAsNumber};
+      this.dispatchEvent(new CustomEvent('seekdrag',{bubbles:true,composed:true,detail}));
+    }
     _syncSlots(){
       for(const child of this.children){
         const name=child.localName.slice(5);
@@ -138,14 +142,20 @@
       this._drag={id:event.pointerId,value:this.value};
       try{this.setPointerCapture(event.pointerId);}catch{} // Detached/synthetic pointers have no capture.
       this._setFromPointer(event);
+      this._emitDrag('start',event);
     }
-    _pointerMove(event){if(this._drag&&this._drag.id===event.pointerId)this._setFromPointer(event);}
+    _pointerMove(event){
+      if(!this._drag||this._drag.id!==event.pointerId)return;
+      this._setFromPointer(event);
+      this._emitDrag('move',event);
+    }
     _release(id){try{if(this.hasPointerCapture?.(id))this.releasePointerCapture(id);}catch{}}
     _finishPointer(event){
       if(!this._drag||this._drag.id!==event.pointerId)return;
       this._setFromPointer(event);
       const drag=this._drag;this._drag=null;this._release(drag.id);
       if(this.value!==drag.value)this._emit('change');
+      this._emitDrag('finish',event);
     }
     _cancel(){
       if(!this._drag)return;

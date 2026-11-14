@@ -8,6 +8,9 @@ CREATE TABLE IF NOT EXISTS media (
 );
 CREATE TABLE IF NOT EXISTS favorites (media_id TEXT PRIMARY KEY REFERENCES media(id));
 CREATE TABLE IF NOT EXISTS positions (media_id TEXT PRIMARY KEY REFERENCES media(id), seconds REAL NOT NULL CHECK(seconds >= 0));
+CREATE TABLE IF NOT EXISTS lyrics (
+ media_id TEXT PRIMARY KEY REFERENCES media(id), text TEXT NOT NULL
+);
 CREATE INDEX IF NOT EXISTS media_browse ON media(present,kind,title);
 CREATE TABLE IF NOT EXISTS tag_processing (
  media_id TEXT PRIMARY KEY REFERENCES media(id), stamp TEXT NOT NULL
@@ -16,4 +19,17 @@ CREATE TABLE IF NOT EXISTS games (
  id TEXT PRIMARY KEY, appid TEXT NOT NULL UNIQUE, title TEXT NOT NULL, path TEXT NOT NULL, library TEXT NOT NULL,
  manifest TEXT NOT NULL, bytes REAL NOT NULL, modified REAL NOT NULL, buildid TEXT NOT NULL, state_flags INTEGER NOT NULL,
  installed INTEGER NOT NULL CHECK(installed IN (0,1)), active INTEGER NOT NULL CHECK(active IN (0,1))
+);
+CREATE TABLE IF NOT EXISTS lastfm_listens (
+ account TEXT NOT NULL COLLATE NOCASE, played_at INTEGER NOT NULL CHECK(played_at > 0),
+ title TEXT NOT NULL, artist TEXT NOT NULL, album TEXT NOT NULL,
+ track_mbid TEXT NOT NULL, artist_mbid TEXT NOT NULL, album_mbid TEXT NOT NULL,
+ lastfm_album_id TEXT, lastfm_track_url TEXT,
+ PRIMARY KEY (account, played_at, artist, title)
+) WITHOUT ROWID;
+CREATE TABLE IF NOT EXISTS lastfm_sync (
+ account TEXT PRIMARY KEY COLLATE NOCASE, imported_through INTEGER NOT NULL
+);
+CREATE TABLE IF NOT EXISTS lastfm_import_checkpoint (
+ account TEXT PRIMARY KEY COLLATE NOCASE, checkpoint TEXT NOT NULL
 );

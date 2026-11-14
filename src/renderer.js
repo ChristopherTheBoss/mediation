@@ -1,6 +1,7 @@
 
 const $=id=>document.getElementById(id);
 const api=window.reel;
+if(api.isWindows11)$('favorites-icon').textContent='🤝';
 const releaseButtonFocus=bindButtonFocusNavigation(document);
 window.addEventListener('pagehide',releaseButtonFocus,{once:true});
 const searchTransition=createSearchTransition($('search'));
@@ -68,6 +69,70 @@ let library={items:[],folders:[],favorites:[],queue:[],index:-1,positions:{},mus
 let nowPlayingItem=null;
 function currentItem(id=library.current){return library.items.find(item=>item.id===id)||(nowPlayingItem?.id===id?nowPlayingItem:null);}
 const waveformSeek=createWaveformSeek({seek:$('seek'),load:api.waveform});
+const mainScrub=createScrubPreview(requestPlaybackScrub);
+const lyricsContextKey='mumedia.lyricsContext';
+const manualLyricsFragment='#lyrics#transcribe';
+const automaticLyricsFragment='#lyrics#transcribe#automatic';
+const isLyricsFragment=hash=>hash==='#lyrics'||hash===manualLyricsFragment||hash===automaticLyricsFragment;
+let lyricsPitchTrack=null;
+const lyricsPanel=createLyricsPanel({
+  read:id=>api.readLyrics(id),
+  fetchLyrics:id=>api.fetchLyrics(id),
+  save:(id,text)=>api.saveLyrics(id,text),
+  seek:seconds=>seekPlayback('seek',seconds),
+  scrub:requestPlaybackScrub,
+  setLoop:range=>run(()=>api.control('lyrics-loop',range)),
+  setRate:value=>run(async()=>{
+    const result=await api.control('speed',value);
+    if(result?.playbackRate!==value)throw new Error('Restart the app to use playback rate controls.');
+    return value;
+  }),
+  togglePlayback:()=>$('play').click(),
+  loadWaveform:waveformSeek.getWaveform,
+  contextChanged:rememberLyricsContext,
+});
+function rememberLyricsContext(context,pitchTrack=null){
+  if(lyricsPitchTrack!==pitchTrack){
+    lyricsPitchTrack=pitchTrack;
+    if(api.setLyricsPitch)void run(()=>api.setLyricsPitch(pitchTrack));
+  }
+  try{
+    if(context)localStorage.setItem(lyricsContextKey,JSON.stringify(context));
+    else localStorage.removeItem(lyricsContextKey);
+  }catch{}
+  const url=new URL(location.href);
+  if(!context&&url.hash&&!isLyricsFragment(url.hash))return;
+  if(context?.pinned)url.searchParams.set('nowplaying',context.trackId);
+  else url.searchParams.delete('nowplaying');
+  url.hash=context?(context.transcribe?(context.tab==='automatic'?automaticLyricsFragment:manualLyricsFragment):'#lyrics'):'';
+  try{if(url.href!==location.href)history.replaceState(history.state,'',url.href);}catch{}
+}
+function restoreLyricsContext({locationOnly=false}={}){
+  const linked=isLyricsFragment(location.hash);
+  if(!linked&&(location.hash||locationOnly)){
+    if(locationOnly&&!$('lyrics-panel').hidden)lyricsPanel.setOpen(false);
+    return;
+  }
+  let saved;
+  try{saved=JSON.parse(localStorage.getItem(lyricsContextKey));}catch{}
+  if(!linked&&!saved)return;
+  const linkTrack=linked?new URLSearchParams(location.search).get('nowplaying'):null;
+  const trackId=linkTrack||saved?.trackId;
+  const pinned=linked?!!linkTrack:saved.pinned===true;
+  const transcribe=linked?location.hash!=='#lyrics':saved.transcribe===true;
+  const tab=linked&&transcribe?(location.hash===automaticLyricsFragment?'automatic':'manual'):
+    saved?.trackId===trackId?saved?.tab:undefined;
+  const item=library.items.find(song=>song.kind==='music'&&song.id===trackId);
+  if(pinned&&!item){
+    if(!$('lyrics-panel').hidden)lyricsPanel.setOpen(false);
+    rememberLyricsContext(null);
+    notify('The song in this lyrics link is no longer in the library.');
+    return;
+  }
+  const line=item&&saved?.trackId===item.id&&Number.isSafeInteger(saved.line)&&saved.line>=0?saved.line:0;
+  $('queue-panel').hidden=true;
+  lyricsPanel.restoreContext({item,pinned,transcribe,line,tab});
+}
 const coverPalette=createCoverPalettePreview({panel:$('cover-palette'),load:api.coverPalette,key:artworkKey});
 window.paletteTweaks=coverPalette.tweaks;
 window.addEventListener('pagehide',()=>coverPalette.destroy(),{once:true});
@@ -77,14 +142,64 @@ window.addEventListener('pagehide',()=>batchTagEditor.destroy(),{once:true});
 window.addEventListener('pagehide',()=>tagEditor.destroy(),{once:true});
 window.addEventListener('pagehide',()=>waveformSeek.destroy(),{once:true});
 let openAlbumKey=null,albumBrowseScroll=0,mediaPlayPending=false;
-const gridReflow=createGridReflow({grid:$('grid'),scroll:document.querySelector('main'),isEnabled:()=>!openAlbumKey});
-window.addEventListener('pagehide',()=>gridReflow.destroy(),{once:true});
+const libraryScroll=document.querySelector('main');
+const albumGrid=createAlbumGrid({
+  grid:$('grid'),scroll:libraryScroll,
+  createTile:album=>albumSection(album),
+  viewportChanged:syncAlbumCoverViewport,
+  tilesChanged:({resized=false,scrollDelta=0}={})=>{
+    albumNodes.clear();
+    for(const section of albumGrid.tiles())albumNodes.set(section.dataset.albumKey,section);
+    if(resized)gridReflow.refresh({scrollDelta});
+    else gridReflow.prime();
+    syncPlayingTracks();
+  },
+});
+const gridReflow=createGridReflow({grid:$('grid'),scroll:libraryScroll,
+  isEnabled:()=>!openAlbumKey,getTiles:()=>view==='music'?albumGrid.tiles():null});
+window.addEventListener('pagehide',()=>{gridReflow.destroy();albumGrid.destroy();},{once:true});
+let scrobbleIndex=null,scrobbleRequest=0;
+const scrobbleCovers=createScrobbleCoverQueue(libraryScroll,{
+  getCover:album=>album.tracks.length?albumArtwork.get(album.key):albumArtworkFor(album),
+  prefetch:api.prefetchScrobbleCover&&async function(album){
+    const key=album.releaseId+'-'+album.id;
+    if(scrobbleIndex?.cachedCovers.has(key))return true;
+    const cached=await api.prefetchScrobbleCover(album.id,album.releaseId);
+    if(cached)scrobbleIndex?.cachedCovers.add(key);
+    return cached;
+  },
+  cancelPrefetch:api.cancelScrobblePrefetch,
+});
+const scrobbleActivity=['pointerdown','keydown','input','wheel'];
+for(const type of scrobbleActivity)document.addEventListener(type,scrobbleCovers.interrupt,{capture:true,passive:true});
+window.addEventListener('pagehide',()=>{
+  for(const type of scrobbleActivity)document.removeEventListener(type,scrobbleCovers.interrupt,true);
+  scrobbleCovers.destroy();
+},{once:true});
+async function refreshScrobbleLibrary(){
+  const request=++scrobbleRequest;
+  if(!library.musicShowScrobbles||!api.scrobbleLibrary)return;
+  try{
+    const result=await api.scrobbleLibrary();
+    if(request!==scrobbleRequest||!library.musicShowScrobbles)return;
+    scrobbleIndex=indexScrobbleLibrary(result);
+    scrobbleCovers.setBackground([...result.albums]
+      .filter(album=>!scrobbleIndex.cachedCovers.has(album.releaseId+'-'+album.id))
+      .sort((a,b)=>b.latest-a.latest));
+    render();
+  }catch(error){
+    if(request===scrobbleRequest)notify('Could not load Last.fm history. '+error.message);
+  }
+}
 const isMediaPlaying=()=>!!(playback.current&&!playback.paused&&!playback.idle);
 function bindPlaybackInitiation(button,id,ids,{isCurrent=()=>playback.current===id}={}){
+  bindMediaInitiation(button,async()=>update(await api.play(id,ids)),isCurrent);
+}
+function bindMediaInitiation(button,initiate,isCurrent=()=>false){
   const start=()=>{
     if(mediaPlayPending)return;
     mediaPlayPending=true;
-    return run(async()=>{try{update(await api.play(id,ids));}finally{mediaPlayPending=false;}});
+    return run(async()=>{try{await initiate();}finally{mediaPlayPending=false;}});
   };
   button.onclick=()=>{if(!isMediaPlaying())return start();};
   button.ondblclick=()=>{if(isMediaPlaying()&&!isCurrent())return start();};
@@ -127,7 +242,7 @@ function bindMediaContext(target,{inspect,menu}){
   target.onpointerdown=event=>{
     if(event.button!==2)return;
     cancelMediaGesture();closeMediaMenu();
-    const gesture={pointerId:event.pointerId,x:event.clientX,y:event.clientY,held:false,inspect};mediaGesture=gesture;
+    const gesture={pointerId:event.pointerId,x:event.clientX,y:event.clientY,held:false,inspect,origin:event.target};mediaGesture=gesture;
     gesture.timer=setTimeout(()=>{
       if(mediaGesture!==gesture||!target.isConnected)return;
       gesture.held=true;menu(gesture.x,gesture.y);
@@ -144,7 +259,7 @@ function bindMediaContext(target,{inspect,menu}){
 document.addEventListener('pointerup',event=>{
   if(!mediaGesture||event.pointerId!==mediaGesture.pointerId||event.button!==2)return;
   const gesture=mediaGesture;cancelMediaGesture();
-  if(!gesture.held){gesture.inspect();return;}
+  if(!gesture.held){if(gesture.origin.isConnected)gesture.inspect(gesture.origin);return;}
   if(!mediaMenu||gesture.menu!==mediaMenu)return;
   // Hit-test the pointer position even if pointer capture retargets the release.
   const hit=typeof document.elementFromPoint==='function'?document.elementFromPoint(event.clientX,event.clientY):event.target;
@@ -163,18 +278,39 @@ window.addEventListener('pagehide',dismissMediaInteraction,{once:true});
 window.addEventListener('resize',dismissMediaInteraction);
 document.querySelector('main').addEventListener('scroll',dismissMediaInteraction,{passive:true});
 document.addEventListener('visibilitychange',()=>{if(document.hidden)dismissMediaInteraction();});
+function bindSongContext(item,surface,{title=surface,focusTarget=surface}={}){
+  const openLyrics=()=>{
+    $('queue-panel').hidden=true;
+    lyricsPanel.openSong(item);
+  };
+  const editTags=()=>tagEditor.open(item);
+  bindMediaContext(surface,{
+    inspect:origin=>title.contains(origin)?openLyrics():editTags(),
+    menu:(x,y)=>showMediaMenu(focusTarget,x,y,[
+      {label:'Open lyrics',run:openLyrics},
+      {label:'Edit tags…',run:editTags},
+    ]),
+  });
+}
+function bindVideoContext(item,surface,focusTarget=surface){
+  const editTags=()=>tagEditor.open(item);
+  bindMediaContext(surface,{
+    inspect:editTags,
+    menu:(x,y)=>showMediaMenu(focusTarget,x,y,[{label:'Edit tags…',run:editTags}]),
+  });
+}
 /* Centered artwork experiment parked while we refine the album grid.
 let anchorArtworkKey=null,anchorVisible=false;
 const albumAnchor=createAlbumAnchor({scroll:document.querySelector('main'),grid:$('grid'),anchor:$('album-anchor'),isEnabled:()=>view==='music'&&!openAlbumKey&&!playback.idle&&library.items.some(item=>item.id===library.current&&item.kind==='music')});
 window.addEventListener('pagehide',()=>albumAnchor.destroy(),{once:true});
 */
 function openAlbum(key){
-  if(!openAlbumKey)albumBrowseScroll=document.querySelector('main').scrollTop;
-  openAlbumKey=key;render();document.querySelector('main').scrollTop=0;$('albums-back').focus();
+  if(!openAlbumKey)albumBrowseScroll=libraryScroll.scrollTop;
+  openAlbumKey=key;render();libraryScroll.scrollTop=0;$('albums-back').focus();
 }
 $('albums-back').onclick=()=>{
-  const key=openAlbumKey;openAlbumKey=null;render();document.querySelector('main').scrollTop=albumBrowseScroll;
-  [...document.querySelectorAll('.album-group')].find(node=>node.dataset.albumKey===key)?.querySelector('.album-open')?.focus({preventScroll:true});
+  const key=openAlbumKey;openAlbumKey=null;render({scrollTop:albumBrowseScroll});
+  albumNodes.get(key)?.querySelector('.album-open')?.focus({preventScroll:true});
 };
 /* Centered artwork interactions are paused along with its controller.
 $('album-anchor-open').onclick=()=>{
@@ -193,6 +329,26 @@ function syncAlbumAnchor(force=false){
 */
 function notify(message){if($('settings-panel').open)$('settings-notice').textContent=message;$('notice').textContent=message;$('notice').hidden=false;clearTimeout(noticeTimer);noticeTimer=setTimeout(()=>$('notice').hidden=true,9000);}
 async function run(fn){try{return await fn();}catch(e){notify(e.message);}}
+let latestScrubToken=null;
+function requestPlaybackScrub(value){
+  if(value.phase==='start'){
+    latestScrubToken=value.token;
+    lyricsPanel.cancelLoopEdit();
+  }else if(value.phase==='cancel'&&latestScrubToken===value.token)latestScrubToken=null;
+  return run(async()=>{
+    const result=await api.control('scrub',value);
+    if(value.phase==='start'&&result?.scrubbing===undefined)throw new Error('Restart the app to use audible scrubbing.');
+    if(value.phase==='finish'&&result?.scrubbing!==true&&latestScrubToken===value.token&&playback.current===value.id&&!playback.idle)
+      await api.control('seek',value.position);
+  });
+}
+function seekPlayback(action,value){
+  latestScrubToken=null;
+  lyricsPanel.cancelLoopEdit();
+  lyricsPanel.cancelScrub();
+  mainScrub.cancel();
+  return run(()=>api.control(action,value));
+}
 function time(value){const seconds=Math.max(0,Math.floor(value||0));return Math.floor(seconds/60)+':'+String(seconds%60).padStart(2,'0');}
 // Interpolate between actual engine samples; never predict beyond the latest
 // timestamp, which would drift during buffering or the pause/resume speed ramps.
@@ -202,7 +358,7 @@ function updateSeekProgress(state,{snap=false}={}){
   cancelSeekFrame();
   const input=$('seek'),sampleTime=performance.now(),previous=seekSample;
   seekSample={...state,received:sampleTime};
-  if(seekInteracting&&previous&&state.current!==previous.current){input.cancel();seekInteracting=false;}
+  if(seekInteracting&&previous&&(state.current!==previous.current||state.idle)){input.cancel();seekInteracting=false;}
   if(seekInteracting)return;
   const maximum=Number(state.duration)>0?Number(state.duration):1;
   const target=Math.max(0,Math.min(maximum,Number(state.position)||0));
@@ -225,15 +381,27 @@ function updateSeekProgress(state,{snap=false}={}){
 }
 $('seek').addEventListener('pointerdown',()=>{seekInteracting=true;cancelSeekFrame();});
 $('seek').addEventListener('input',()=>{seekInteracting=true;cancelSeekFrame();});
+let mainScrubStartX;
+$('seek').addEventListener('seekdrag',({detail:{phase,x,at,position}})=>{
+  if(phase==='start'){
+    mainScrubStartX=x;
+    if(playback.current&&!playback.idle&&playback.duration>0)mainScrub.begin(playback.current,position,at);
+  }else if(phase==='move'){
+    if(mainScrub.active||Math.abs(x-mainScrubStartX)>=4)mainScrub.move(position,at);
+  }else if(mainScrub.finish(position)){
+    seekInteracting=false;seekNeedsSnap=true;cancelSeekFrame();
+  }
+});
 window.addEventListener('pointerup',()=>{seekInteracting=false;});
 window.addEventListener('pointercancel',()=>{seekInteracting=false;seekNeedsSnap=true;});
 window.addEventListener('blur',()=>{seekInteracting=false;seekNeedsSnap=true;cancelSeekFrame();});
 $('seek').addEventListener('blur',()=>{seekInteracting=false;});
 $('seek').addEventListener('seekcancel',()=>{
+  mainScrub.cancel();
   seekInteracting=false;seekNeedsSnap=true;cancelSeekFrame();
   if(seekSample)updateSeekProgress(seekSample,{snap:true});
 });
-window.addEventListener('pagehide',cancelSeekFrame,{once:true});
+window.addEventListener('pagehide',()=>{mainScrub.cancel();cancelSeekFrame();},{once:true});
 document.addEventListener('visibilitychange',()=>{if(document.hidden)cancelSeekFrame();else updateSeekProgress(playback,{snap:true});});
 function filtered(){
   const query=$('search').value.toLowerCase().trim();
@@ -241,7 +409,14 @@ function filtered(){
 }
 function element(tag,className,text){const el=document.createElement(tag);if(className)el.className=className;if(text!==undefined)el.textContent=text;return el;}
 function update(data,{playbackOnly=false}={}){
+  const showedScrobbles=!!library.musicShowScrobbles;
   library={...library,...data};
+  if(showedScrobbles!==!!library.musicShowScrobbles){
+    scrobbleIndex=null;
+    scrobbleCovers.setBackground([]);
+    void refreshScrobbleLibrary();
+  }
+  lyricsPanel.update(currentItem(),playback);
   if(data.artworkChanged){
     resetArtwork({keepCurrent:true});
     const item=library.items.find(item=>item.id===library.current);
@@ -252,15 +427,44 @@ function update(data,{playbackOnly=false}={}){
   if(data.warnings?.length)notify('Some folders or files could not be read: '+data.warnings.slice(0,3).join('; '));
   if(!playbackOnly)batchTagEditor.consider(library.items,{saveUndoPatch:!!library.musicSaveUndoPatch});
 }
-function setView(next){view=next;openAlbumKey=null;render();}
+function setView(next){
+  const sort=$('sort');
+  if(next==='music'&&view!=='music')sort.value='playtime';
+  else if(next!=='music'&&sort.value==='playtime')sort.value='title';
+  sort.querySelector('[value="playtime"]').hidden=next!=='music';
+  view=next;openAlbumKey=null;render();
+}
 function mediaDetail(item){
   if(item.kind==='game')return 'Steam · '+(item.installed?'Installed':'Unavailable')+' · '+(item.bytes/1073741824).toFixed(1)+' GB';
   const tags=item.tags||{};
+  if(item.kind==='video')return [tags.artist,tags.year,tags.genre,item.duration>0?time(item.duration):null].filter(Boolean).join(' · ')||item.folder+' · '+(item.bytes/1048576).toFixed(1)+' MB';
   return [tags.artist,tags.album].filter(Boolean).join(' · ')||item.folder+' · '+(item.bytes/1048576).toFixed(1)+' MB';
 }
 const collator=new Intl.Collator(undefined,{numeric:true,sensitivity:'base'});
 const albumKey=value=>String(value||'').normalize('NFKC').trim().replace(/\s+/g,' ').toLowerCase();
-function musicAlbums(items){
+function musicNameSortKey(name){
+  const trimmed=name.trim();
+  return trimmed.replace(/^[\s('"‘’“”]*(?:the\s+[\s('"‘’“”]*)?/iu,'')||trimmed;
+}
+function sortMusicAlbums(albums){
+  const keys=new Map(albums.map(album=>[album,[musicNameSortKey(album.title),musicNameSortKey(album.artist)]]));
+  const compare=(a,b)=>{
+    const left=keys.get(a),right=keys.get(b);
+    return collator.compare(left[0],right[0])||collator.compare(left[1],right[1])||collator.compare(a.key,b.key);
+  };
+  const sort=$('sort').value;
+  if(sort==='playtime')return albums.sort((a,b)=>(b.playtimeMs??0)-(a.playtimeMs??0)||compare(a,b));
+  return albums.sort(sort==='recent'?(a,b)=>b.modified-a.modified||compare(a,b):compare);
+}
+let ownedAlbumItems=null,ownedMusicAlbums=[];
+function allLocalMusicAlbums(){
+  if(ownedAlbumItems!==library.items){
+    ownedAlbumItems=library.items;
+    ownedMusicAlbums=musicAlbums(library.items.filter(item=>item.kind==='music'),{sort:false});
+  }
+  return ownedMusicAlbums;
+}
+function musicAlbums(items,{sort=true}={}){
   const groups=new Map();
   for(const item of items){
     const tags=item.tags||{},path=String(item.path||'').replace(/\\/g,'/');
@@ -279,8 +483,30 @@ function musicAlbums(items){
     else if(artists.length>1)group.artist='Various artists';
     group.tracks.sort((a,b)=>(a.tags?.discNumber||1)-(b.tags?.discNumber||1)||collator.compare(a.tags?.vinylSide||'',b.tags?.vinylSide||'')||(a.tags?.trackNumber||Infinity)-(b.tags?.trackNumber||Infinity)||collator.compare(a.title,b.title)||collator.compare(a.path||'',b.path||''));
   }
-  groupsList.sort($('sort').value==='recent'?(a,b)=>b.modified-a.modified||collator.compare(a.title,b.title):(a,b)=>collator.compare(a.title,b.title)||collator.compare(a.artist,b.artist)||collator.compare(a.key,b.key));
-  return groupsList;
+  return sort?sortMusicAlbums(groupsList):groupsList;
+}
+function displayedMusicAlbums(items){
+  const local=musicAlbums(items,{sort:!scrobbleIndex});
+  if(!scrobbleIndex)return local;
+  const query=$('search').value.toLowerCase().trim();
+  const matchesHistory=album=>!query||scrobbleIndex.matchesSearch(album,query);
+  const localKeys=new Set(local.map(album=>album.key));
+  const owned=new Set();
+  for(const album of allLocalMusicAlbums()){
+    const imported=scrobbleIndex.albumFor(album.title,album.artist);
+    if(imported){
+      owned.add(imported.id);
+      if(!localKeys.has(album.key)&&matchesHistory(imported))local.push({...album});
+    }
+  }
+  for(const album of local){
+    album.scrobble=scrobbleIndex.albumFor(album.title,album.artist);
+    album.playtimeMs=scrobbleIndex.albumPlaytime(album,album.scrobble);
+  }
+  const ghosts=scrobbleIndex.albums.filter(album=>!owned.has(album.id)&&matchesHistory(album)).map(album=>({
+    key:'scrobble:'+album.id,title:album.title,artist:album.artist,modified:album.latest,tracks:[],scrobble:album,playtimeMs:album.playtimeMs,
+  }));
+  return sortMusicAlbums([...local,...ghosts]);
 }
 function editAlbumTags(key){
   const album=musicAlbums(library.items.filter(item=>item.kind==='music')).find(album=>album.key===key);
@@ -291,15 +517,24 @@ function playableItems(){
   return view==='music'?musicAlbums(items).flatMap(album=>album.tracks):items;
 }
 function syncPlayingTracks(){
-  const playing=library.items.find(item=>item.id===library.current&&item.kind==='music');
+  const playing=library.current?library.items.find(item=>item.id===library.current&&item.kind==='music'):null;
   const key=playing?artworkKey(playing):null;
-  document.querySelectorAll('.album-group').forEach(node=>node.classList.toggle('current-album',node.dataset.albumKey===key));
-  document.querySelectorAll('.album-track').forEach(row=>{
-    const current=row.dataset.mediaId===library.current;
-    row.classList.toggle('current',current);
-    if(current)row.setAttribute('aria-current','true');else row.removeAttribute('aria-current');
-  });
+  const album=albumNodes.get(key),row=albumTrackNodes.get(library.current);
+  if(playingAlbumNode!==album){
+    playingAlbumNode?.classList.remove('current-album');
+    playingAlbumNode=album;
+    album?.classList.add('current-album');
+  }
+  if(playingTrackNode!==row){
+    playingTrackNode?.classList.remove('current');
+    playingTrackNode?.removeAttribute('aria-current');
+    playingTrackNode=row;
+    row?.classList.add('current');
+    row?.setAttribute('aria-current','true');
+  }
 }
+const albumNodes=new Map(),albumTrackNodes=new Map();
+let playingAlbumNode,playingTrackNode;
 function trackNumberLabel(value,width){
   const label=element('span','track-number'),text=String(value);
   const padding=library.musicTrackNumberPadding===false?'':'0'.repeat(Math.max(0,width-text.length));
@@ -313,7 +548,7 @@ function trackNumberLabel(value,width){
 }
 const artworkRequests=new Map();let currentArtworkKey=null;
 const artworkObserver=typeof IntersectionObserver==='function'?new IntersectionObserver(entries=>{
-  for(const entry of entries)if(entry.isIntersecting){artworkObserver.unobserve(entry.target);entry.target.loadAlbumArtwork?.();}
+  for(const entry of entries)if(entry.isIntersecting){artworkObserver.unobserve(entry.target);entry.target.loadArtwork?.();}
 },{rootMargin:'200px'}):null;
 function artworkKey(item){
   const tags=item.tags||{},file=String(item.path||'').replace(/\\/g,'/'),folder=file.slice(0,file.lastIndexOf('/'));
@@ -323,46 +558,221 @@ function loadAlbumArtwork(container,item,{lazy=false}={}){
   if(!api.artwork||item?.kind!=='music')return;
   if(container.artworkRequest&&container.artworkKey===artworkKey(item)&&container.artworkPromise&&container.artworkPromise===artworkRequests.get(container.artworkKey))return;
   const key=artworkKey(item),request={};container.artworkKey=key;container.artworkRequest=request;
-  container.loadAlbumArtwork=()=>{
+  let loading=false,displayed=false;
+  container.loadArtwork=()=>{
+    if(lazy&&(loading||container.coverInRange===false||displayed))return;
+    loading=true;
     if(!artworkRequests.has(key))artworkRequests.set(key,api.artwork(item.id).catch(()=>null));
     container.artworkPromise=artworkRequests.get(key);
     artworkRequests.get(key).then(art=>{
-      if(container.artworkRequest!==request)return;
-      if(!art){container.textContent='♫';return;}
+      if(container.artworkRequest!==request||(lazy&&container.coverInRange===false)){loading=false;return;}
+      if(!art){loading=false;container.textContent=container.classList.contains('album-art')?'':'♫';return;}
       const image=document.createElement('img');image.className='album-cover-image';image.alt='';image.decoding='async';
-      image.onload=()=>{if(container.artworkRequest===request)container.replaceChildren(image);};
+      image.onload=()=>{
+        loading=false;
+        if(container.artworkRequest===request&&(!lazy||container.coverInRange!==false)){
+          displayed=true;container.replaceChildren(image);
+        }
+      };
+      image.onerror=()=>{loading=false;};
       image.src=art.url;
     });
   };
-  if(lazy&&artworkObserver)artworkObserver.observe(container);else container.loadAlbumArtwork();
+  if(lazy){
+    container.loadLocalCover=container.loadArtwork;
+    container.releaseLocalCover=()=>{displayed=false;};
+  }else container.loadArtwork();
+}
+function loadCardImage(cover,getUrl){
+  cover.loadArtwork=async()=>{
+    const url=await getUrl();
+    if(!url||!cover.isConnected)return;
+    const image=element('img','card-thumbnail');
+    image.alt='';image.decoding='async';
+    image.onload=()=>{
+      if(!cover.isConnected)return;
+      cover.classList.add('has-card-thumbnail');
+      cover.prepend(image);
+    };
+    image.src=url;
+  };
+  if(artworkObserver)artworkObserver.observe(cover);else cover.loadArtwork();
 }
 function resetArtwork({keepCurrent=false}={}){artworkRequests.clear();coverPalette.invalidate();if(!keepCurrent){currentArtworkKey=null;$('now-art').artworkRequest=null;}}
-function albumSection(album,previousArtwork){
-  const section=element('section','album-group'),header=element('div','album-heading'),art=previousArtwork||element('div','album-art','♫');
+function loadScrobbleArtwork(cover,album){
+  const cacheKey=album.releaseId+'-'+album.id;
+  cover.isScrobbleCoverCached=()=>!!scrobbleIndex?.cachedCovers.has(cacheKey);
+  if(cover.scrobbleSource===cacheKey)return;
+  cover.scrobbleSource=cacheKey;
+  let prepared=null;
+  cover.syncScrobbleCover=()=>{
+    if(cover.scrobbleInRange===false)prepared=null;
+    if(prepared&&cover.coverInRange===true){
+      if(prepared.parentNode!==cover)cover.replaceChildren(prepared);
+    }else if(cover.querySelector('.album-cover-image'))cover.textContent='';
+  };
+  cover.loadScrobbleCover=async(cacheOnly=false)=>{
+    const index=scrobbleIndex;
+    const source=await api.scrobbleCover?.(album.id,album.releaseId,cacheOnly);
+    const failed=()=>{if(cacheOnly)index?.cachedCovers.delete(cacheKey);return false;};
+    if(!source)return failed();
+    const image=element('img','album-cover-image');image.alt='';image.decoding='async';
+    try{
+      if(image.decode){
+        image.src=source;
+        await image.decode();
+      }else await new Promise((resolve,reject)=>{
+        image.onload=resolve;image.onerror=reject;image.src=source;
+      });
+    }catch{return failed();}
+    index?.cachedCovers.add(cacheKey);
+    if(cover.scrobbleSource===cacheKey&&cover.scrobbleInRange!==false){
+      prepared=image;
+      cover.syncScrobbleCover();
+    }
+    return true;
+  };
+}
+function playCountLabel(count){
+  const label=element('span','track-play-count',count.toLocaleString()+' '+(count===1?'play':'plays'));
+  label.title='Last.fm scrobbles';
+  return label;
+}
+const spotifyMatchDialog=$('spotify-match');
+let spotifyConfirmation=null;
+function showSpotifySearchStatus({configured}){
+  $('spotify-search-status').textContent=configured?'Search ready':'Search setup required';
+}
+if(api.spotifySearchStatus)void run(async()=>showSpotifySearchStatus(await api.spotifySearchStatus()));
+$('spotify-search-credentials').onsubmit=event=>{
+  event.preventDefault();
+  const form=event.currentTarget;
+  void run(async()=>{
+    showSpotifySearchStatus(await api.configureSpotifySearch($('spotify-client-id').value,$('spotify-client-secret').value));
+    form.reset();
+  });
+};
+async function openSpotifyMatch(album,track){
+  const result=await api.findSpotifyMatch(album.scrobble.id,track?.id);
+  if(result.status==='unconfigured')throw new Error('Set up Spotify search in Settings → Accounts.');
+  if(result.status==='no-match')throw new Error('No Spotify result could be verified against MusicBrainz.');
+  if(result.status==='confirm'){
+    spotifyConfirmation=result.token;
+    $('spotify-match-expected').textContent='Expected: '+result.expected;
+    $('spotify-match-found').textContent='Opened: '+result.found;
+    $('spotify-match-error').textContent='';
+    spotifyMatchDialog.showModal();
+  }
+}
+function answerSpotifyMatch(accepted){
+  if(!spotifyConfirmation)return;
+  const token=spotifyConfirmation;
+  const yes=$('spotify-match-yes'),no=$('spotify-match-no');
+  if(yes.disabled)return;
+  yes.disabled=no.disabled=true;
+  void (async()=>{
+    try{
+      await api.confirmSpotifyMatch(token,accepted);
+      spotifyConfirmation=null;
+      spotifyMatchDialog.close();
+    }catch(error){
+      $('spotify-match-error').textContent=error.message;
+    }finally{yes.disabled=no.disabled=false;}
+  })();
+}
+$('spotify-match-yes').onclick=()=>answerSpotifyMatch(true);
+$('spotify-match-no').onclick=()=>answerSpotifyMatch(false);
+spotifyMatchDialog.addEventListener('cancel',event=>{
+  event.preventDefault();
+  answerSpotifyMatch(null);
+});
+function scrobbleTrackList(album,tracks){
+  const list=element('div','album-tracks');list.setAttribute('role','list');
+  appendScrobbleTracks(list,album,tracks);
+  return list;
+}
+function appendScrobbleTracks(list,album,tracks){
+  const sorted=[...tracks].sort((a,b)=>(a.disc||1)-(b.disc||1)||(a.number||Infinity)-(b.number||Infinity)||collator.compare(a.title,b.title));
+  for(const track of sorted){
+    const row=element('div','album-track ghost-track');row.setAttribute('role','listitem');
+    const info=element(track.recordingMbid&&api.findSpotifyMatch?'button':'span','track-info');
+    if(info instanceof HTMLButtonElement){
+      info.type='button';
+      info.title='Click to find on Spotify when idle · Double-click during playback';
+      bindMediaInitiation(info,()=>openSpotifyMatch(album,track));
+    }
+    info.append(element('strong','track-title',track.title),element('span','track-artist',track.artist||album.artist));
+    row.append(info,playCountLabel(track.plays));list.append(row);
+  }
+}
+const albumArtwork=new Map();
+function albumArtworkFor(album){
+  let art=albumArtwork.get(album.key);
+  if(!art){
+    art=element('div','album-art');
+    art.setAttribute('aria-hidden','true');
+    albumArtwork.set(album.key,art);
+  }
+  if(album.tracks.length)loadAlbumArtwork(art,album.tracks[0],{lazy:true});
+  else loadScrobbleArtwork(art,album.scrobble);
+  return art;
+}
+function syncAlbumCoverViewport(albums,first,end){
+  scrobbleCovers.updateViewport(albums,first,end);
+  for(const [key,art] of albumArtwork){
+    if(!art.isConnected&&!art.scrobbleInRange&&!art.coverInRange)albumArtwork.delete(key);
+  }
+}
+function albumSection(album){
+  const section=element('section','album-group'),header=element('div','album-heading'),art=albumArtworkFor(album);
+  const ghost=album.tracks.length===0;
+  section.classList.toggle('ghost-album',ghost);
+  art.classList.toggle('ghost-album-cover',ghost);
   section.dataset.albumKey=album.key;
   section.classList.toggle('expanded',openAlbumKey===album.key);
-  section.hidden=!!openAlbumKey&&openAlbumKey!==album.key;
   const ids=album.tracks.map(track=>track.id);
   const open=element('button','album-open');
-  open.setAttribute('aria-label','Play '+album.title+' by '+album.artist+'; double-click to switch during playback; right-click for tracks; hold right-click for actions');
-  open.title='Click to play when idle · Double-click to switch during playback · Right-click for tracks · Hold right-click for actions';
-  bindPlaybackInitiation(open,ids[0],ids,{isCurrent:()=>ids.includes(playback.current)});
-  bindMediaContext(header,{inspect:()=>openAlbum(album.key),menu:(x,y)=>showMediaMenu(open,x,y,[
+  const inspect=()=>openAlbum(album.key);
+  const spotifyId=ghost?album.scrobble.spotifyAlbumId:null;
+  if(spotifyId){
+    open.setAttribute('aria-label','Open '+album.title+' by '+album.artist+' in Spotify');
+    open.title='Click to open in Spotify when idle · Double-click during playback · Right-click for tracks';
+    bindMediaInitiation(open,()=>api.openSpotifyAlbum(spotifyId));
+  }else if(ghost&&api.findSpotifyMatch){
+    open.setAttribute('aria-label','Find '+album.title+' by '+album.artist+' on Spotify');
+    open.title='Click to find on Spotify when idle · Double-click during playback · Right-click for tracks';
+    bindMediaInitiation(open,()=>openSpotifyMatch(album));
+  }else if(ghost){
+    open.setAttribute('aria-label','Open '+album.title+' by '+album.artist+' · Last.fm history');
+    open.onclick=inspect;
+  }else{
+    open.setAttribute('aria-label','Play '+album.title+' by '+album.artist+'; double-click to switch during playback; right-click for tracks; hold right-click for actions');
+    open.title='Click to play when idle · Double-click to switch during playback · Right-click for tracks · Hold right-click for actions';
+    bindPlaybackInitiation(open,ids[0],ids,{isCurrent:()=>ids.includes(playback.current)});
+  }
+  bindMediaContext(header,{inspect,menu:(x,y)=>showMediaMenu(open,x,y,[
     {label:'Open track list',run:()=>openAlbum(album.key)},
-    {label:'Play album',disabled:mediaPlayPending||isMediaPlaying(),run:()=>open.onclick()},
-    {label:'Edit album tags',run:()=>editAlbumTags(album.key)}
+    ...(ghost?[]:[
+      {label:'Play album',disabled:mediaPlayPending||isMediaPlaying(),run:()=>open.onclick()},
+      {label:'Edit album tags',run:()=>editAlbumTags(album.key)},
+    ]),
   ])});
   open.append(art);
-  art.setAttribute('aria-hidden','true');
   section.setAttribute('aria-label',album.title+' by '+album.artist);
   const info=element('div','album-info'),title=element('span','album-title',album.title);
   title.setAttribute('role','heading');title.setAttribute('aria-level','3');
-  const first=album.tracks[0],tags=first.tags||{};
-  loadAlbumArtwork(art,first,{lazy:true});
-  const details=[album.artist,tags.year,tags.genre,album.tracks.length+' '+(album.tracks.length===1?'track':'tracks')];
-  if(album.tracks.every(track=>Number.isFinite(track.duration)&&track.duration>0))details.push(time(album.tracks.reduce((sum,track)=>sum+track.duration,0)));
+  const first=album.tracks[0],tags=first?.tags||{};
+  const details=ghost?[album.artist,album.scrobble.date,'Last.fm history']:
+    [album.artist,tags.year,tags.genre,album.tracks.length+' '+(album.tracks.length===1?'track':'tracks')];
+  if(!ghost&&album.tracks.every(track=>Number.isFinite(track.duration)&&track.duration>0))details.push(time(album.tracks.reduce((sum,track)=>sum+track.duration,0)));
   info.append(title,element('span','album-artist',album.artist),element('span','album-detail',details.filter(Boolean).join(' · ')));
   header.append(open,info);section.append(header);
+  if(openAlbumKey!==album.key)return section;
+  if(ghost){
+    const tracks=album.scrobble.tracks;
+    section.append(tracks.length?scrobbleTrackList(album,tracks):element('p','album-tracks','No confirmed track matches for this album.'));
+    return section;
+  }
   const list=element('div','album-tracks');list.setAttribute('role','list');
   let previousDisc=null,discTrack=0;
   const numbered=album.tracks.map(item=>{
@@ -383,16 +793,27 @@ function albumSection(album,previousArtwork){
     if(side&&side!==displayedSide)list.append(element('h4','album-disc','Side '+side));
     displayedSide=side;
     const row=element('div','album-track');row.dataset.mediaId=item.id;row.setAttribute('role','listitem');
+    albumTrackNodes.set(item.id,row);
     const button=element('button','track-play');button.setAttribute('aria-label','Play '+item.title);
     button.title=[item.path,itemTags.genre,itemTags.year].filter(Boolean).join(' · ');
-    const text=element('span','track-info');text.append(element('strong','track-title',item.title),element('span','track-artist',itemTags.artist||album.artist));
+    const text=element('span','track-info'),trackTitle=element('strong','track-title',item.title);
+    text.append(trackTitle,element('span','track-artist',itemTags.artist||album.artist));
+    if(scrobbleIndex)text.append(playCountLabel(scrobbleIndex.playsFor(item,album.scrobble)));
     button.append(trackNumberLabel(number,numberWidth),text,element('span','track-format',item.format),element('span','track-duration',Number.isFinite(item.duration)&&item.duration>0?time(item.duration):'—'));
     bindPlaybackInitiation(button,item.id,ids);
-    bindMediaContext(row,{inspect:()=>tagEditor.open(item),menu:(x,y)=>showMediaMenu(button,x,y,[{label:'Edit tags…',run:()=>tagEditor.open(item)}])});
+    bindSongContext(item,row,{title:trackTitle,focusTarget:button});
     const favorite=element('button','track-favorite'+(library.favorites.includes(item.id)?' selected':''),library.favorites.includes(item.id)?'♥':'♡');
     favorite.setAttribute('aria-label','Toggle favorite for '+item.title);favorite.setAttribute('aria-pressed',String(library.favorites.includes(item.id)));
     favorite.onclick=()=>run(async()=>update(await api.favorite(item.id)));
     row.append(button,favorite);list.append(row);
+  }
+  if(openAlbumKey===album.key&&album.scrobble){
+    const matched=new Set(album.tracks.map(item=>scrobbleIndex.trackFor(item,album.scrobble)?.id));
+    const extra=album.scrobble.tracks.filter(track=>!matched.has(track.id));
+    if(extra.length){
+      list.append(element('h4','album-disc','From listening history'));
+      appendScrobbleTracks(list,album,extra);
+    }
   }
   section.append(list);return section;
 }
@@ -410,16 +831,26 @@ function mediaCard(item,queueItems){
     favorite.title='Toggle favorite';favorite.setAttribute('aria-label','Toggle favorite for '+item.title);favorite.onclick=()=>run(async()=>update(await api.favorite(item.id)));
     const title=element('h3',null,item.title);title.title=item.path;
     card.append(cover,favorite,title,element('p',null,mediaDetail(item)));
-    if(item.kind==='music')bindMediaContext(card,{inspect:()=>tagEditor.open(item),menu:(x,y)=>showMediaMenu(cover,x,y,[{label:'Edit tags…',run:()=>tagEditor.open(item)}])});
+    if(item.kind==='music'){
+      bindSongContext(item,card,{title,focusTarget:cover});
+      if(scrobbleIndex){
+        const album=scrobbleIndex.albumFor(item.tags?.album,item.tags?.albumArtist||item.tags?.artist);
+        card.append(playCountLabel(scrobbleIndex.playsFor(item,album)));
+      }
+    }
+    else if(item.kind==='video'){
+      bindVideoContext(item,card,cover);
+      if(api.videoThumbnail)loadCardImage(cover,()=>api.videoThumbnail(item.id).catch(()=>null));
+    }
+    else if(item.kind==='game'&&/^[1-9]\d{0,9}$/.test(item.appid))loadCardImage(cover,()=> 'mumedia-art://steam/'+item.appid);
     return card;
 }
 
-function render(){
+function render({scrollTop=libraryScroll.scrollTop}={}){
   waveformSeek.update(currentItem());
   coverPalette.update(currentItem());
   gridReflow.reset();
   dismissMediaInteraction();
-  const albumArtwork=new Map([...document.querySelectorAll('.album-group')].map(section=>[section.dataset.albumKey,section.querySelector('.album-art')]));
   artworkObserver?.disconnect();
   const labels={all:'Library',music:'Music',video:'Videos',game:'Games',favorites:'Favorites'};
   $('crumb').textContent=labels[view];$('heading').replaceChildren(document.createTextNode(view==='all'?'Your library':labels[view]),element('span',null,'.'));
@@ -427,11 +858,13 @@ function render(){
   $('total').textContent=library.items.length;
   $('developer-refresh').hidden=!library.developerRefreshEnabled;
   $('developer-refresh-enabled').checked=!!library.developerRefreshEnabled;
+  $('developer-desktop-blur').checked=!!library.desktopBlurEnabled;
   const forceSrgbEnabled=library.forceSrgbEnabled!==false,forceSrgbActive=library.forceSrgbActive!==false;
   $('developer-force-srgb').checked=forceSrgbEnabled;
   $('developer-force-srgb-status').textContent=(forceSrgbEnabled!==forceSrgbActive?'Restart required. ':'')+
     'Current output: '+(forceSrgbActive?'forced sRGB.':'automatic display color management.');
   $('music-track-number-padding').checked=library.musicTrackNumberPadding!==false;
+  $('music-show-scrobbles').checked=!!library.musicShowScrobbles;
   $('music-media-break').value=(library.musicMediaBreakMs??3000)/1000;
   $('music-save-undo-patch').checked=!!library.musicSaveUndoPatch;
   const pendingTags=batchTagEditor.pending(library.items);
@@ -440,7 +873,13 @@ function render(){
   $('music-batch-tags').disabled=!library.items.some(item=>item.kind==='music');
   $('music-count').textContent=library.items.filter(x=>x.kind==='music').length;
   $('video-count').textContent=library.items.filter(x=>x.kind==='video').length;
-  $('game-count').textContent=library.items.filter(x=>x.kind==='game').length;
+  const gameCount=library.items.filter(x=>x.kind==='game').length;
+  $('game-count').textContent=gameCount;
+  const steamStatus=$('accounts-steam-status');
+  const steamSummary=library.steamSource||gameCount
+    ? gameCount+(gameCount===1?' game indexed':' games indexed')
+    : 'Ready to import';
+  if(steamStatus.textContent!==steamSummary)steamStatus.textContent=steamSummary;
   $('steam-import').hidden=view!=='game';$('steam-choose').hidden=view!=='game';
   $('description').textContent=view==='game'?'Your Steam games, together in your collection.':'A home for your music, films, games, and everything in between.';
   $('folder-count').textContent=library.folders.length;
@@ -452,10 +891,11 @@ function render(){
     const remove=element('button',null,'×');remove.title='Remove folder from library (keeps files)';remove.setAttribute('aria-label','Remove '+folder+' from library');remove.onclick=()=>run(async()=>update(await api.removeFolder(folder)));row.append(remove);return row;
   }));
   const visible=filtered();
+  const albums=view==='music'?displayedMusicAlbums(visible):[];
   $('section-title').textContent=view==='all'?'All media':labels[view];
   $('result-count').textContent=visible.length+' '+(visible.length===1?'item':'items');
-  $('empty').hidden=visible.length>0;
-  if(!visible.length){
+  $('empty').hidden=visible.length>0||albums.length>0;
+  if($('empty').hidden===false){
     $('empty').querySelector('h2').textContent=library.items.length?'Nothing here just yet.':'A little space for your favorites.';
     $('empty').querySelector('p').textContent=library.items.length?'Try another search, or add some favorites.':'Add a folder of music or videos. Your files stay right where they are.';
     $('empty-add').textContent=library.folders.length?'＋ Add another folder':'＋ Add your first folder';
@@ -467,13 +907,35 @@ function render(){
     $('empty').querySelector('small').textContent=view==='game'?'Reads Steam libraries on all connected drives.':'MP3, FLAC, MP4, MKV, and more · Powered by libmpv';
   }
   const grid=$('grid');grid.classList.toggle('album-groups',view==='music');
-  const albums=view==='music'?musicAlbums(visible):[];
   if(openAlbumKey&&!albums.some(album=>album.key===openAlbumKey))openAlbumKey=null;
   grid.classList.toggle('album-overview',view==='music'&&!openAlbumKey);
   document.querySelector('main').classList.toggle('music-albums',view==='music'&&!openAlbumKey);
   $('albums-back').hidden=view!=='music'||!openAlbumKey;
-  if(view==='music')$('result-count').textContent=albums.length+' '+(albums.length===1?'album':'albums')+' · '+visible.length+' '+(visible.length===1?'track':'tracks');
-  grid.replaceChildren(...(view==='music'?albums.map(album=>albumSection(album,albumArtwork.get(album.key))):visible.map(item=>mediaCard(item,visible))));
+  if(view==='music'){
+    const trackCount=albums.reduce((sum,album)=>sum+(album.tracks.length||album.scrobble?.tracks.length||0),0);
+    $('result-count').textContent=albums.length+' '+(albums.length===1?'album':'albums')+' · '+trackCount+' '+(trackCount===1?'track':'tracks');
+  }
+  albumNodes.clear();
+  albumTrackNodes.clear();
+  if(view==='music'&&!openAlbumKey){
+    albumGrid.setAlbums(albums,{scrollTop});
+  }else{
+    albumGrid.clear();
+    const fragment=document.createDocumentFragment();
+    if(openAlbumKey){
+      const album=albums.find(album=>album.key===openAlbumKey);
+      const section=albumSection(album);
+      albumNodes.set(album.key,section);
+      fragment.append(section);
+      grid.replaceChildren(fragment);
+      scrobbleCovers.updateViewport([album],0,1);
+    }else{
+      for(const item of visible)fragment.append(mediaCard(item,visible));
+      grid.replaceChildren(fragment);
+      scrobbleCovers.updateViewport([],0,0);
+    }
+    for(const [key,art] of albumArtwork)if(!art.isConnected)albumArtwork.delete(key);
+  }
   gridReflow.refresh();
   syncPlayingTracks();
   // syncAlbumAnchor(true); // Centered artwork experiment.
@@ -482,7 +944,10 @@ function render(){
 function renderQueue(){
   $('queue-list').replaceChildren(...library.queue.map((id,i)=>{
     const item=library.items.find(x=>x.id===id);const button=element('button','queue-item'+(i===library.index?' current':''),(i+1)+'. '+(item?.title||'Unavailable file'));
-    button.onclick=()=>run(async()=>update(await api.play(id,library.queue)));return button;
+    button.onclick=()=>run(async()=>update(await api.play(id,library.queue)));
+    if(item?.kind==='music')bindSongContext(item,button);
+    else if(item?.kind==='video')bindVideoContext(item,button);
+    return button;
   }));
   if(!library.queue.length)$('queue-list').textContent='Play something to start a queue.';
 }
@@ -490,29 +955,156 @@ async function add(){const buttons=[$('add'),$('empty-add'),$('rescan')];buttons
 document.querySelectorAll('[data-view]').forEach(b=>b.onclick=()=>setView(b.dataset.view));
 $('add').onclick=()=>run(add);
 $('empty-add').onclick=()=>run(view==='game'?importSteam:()=>openSettings('library'));
-async function importSteam(choose=false){const buttons=[$('steam-import'),$('steam-choose'),$('empty-add')];buttons.forEach(b=>b.disabled=true);try{update(await (choose?api.chooseSteam():api.importSteam()));}finally{buttons.forEach(b=>b.disabled=false);}}
-$('steam-import').onclick=()=>run(()=>importSteam());$('steam-choose').onclick=()=>run(()=>importSteam(true));
+const steamActions=document.querySelectorAll('[data-steam-action]');
+async function importSteam(choose=false){
+  const buttons=[...steamActions,$('empty-add')];
+  buttons.forEach(button=>button.disabled=true);
+  try{update(await (choose?api.chooseSteam():api.importSteam()));}
+  finally{buttons.forEach(button=>button.disabled=false);}
+}
+steamActions.forEach(button=>button.onclick=()=>run(()=>importSteam(button.dataset.steamAction==='choose')));
 $('rescan').onclick=()=>run(async()=>{ $('rescan').disabled=true;try{resetArtwork();update(await api.scan());notify('Library refreshed.');}finally{$('rescan').disabled=false;}});
+let lastFmState={},lastFmBusy=false;
+const lastFmActions={
+  connect:api.connectLastFm,
+  manual:()=>api.connectLastFm(true),
+  finish:api.finishLastFm,
+  'cancel-approval':api.cancelLastFmApproval,
+  sync:api.syncLastFm,
+  stop:api.stopLastFm,
+  disconnect:api.disconnectLastFm,
+};
+function renderLastFm(next=lastFmState){
+  lastFmState=next;
+  const {configured,account,awaitingApproval,awaitingCallback,importing,progress,history,message,scrobbling,scrobbleMessage}=next;
+  const status=$('lastfm-status');
+  status.textContent=importing?'Importing…':account||(awaitingApproval?'Awaiting approval':'Disconnected');
+  const setup=$('lastfm-setup');
+  setup.hidden=!!account||awaitingApproval;
+  if(!configured)setup.open=true;
+  $('lastfm-credentials').querySelector('fieldset').disabled=lastFmBusy;
+  const approvalHelp=$('lastfm-approval-help');
+  approvalHelp.hidden=!awaitingApproval;
+  approvalHelp.textContent=awaitingCallback
+    ? 'Approve access in your browser. Mediation will finish connecting automatically.'
+    : 'Approve access in your browser, then finish connecting here.';
+  $('lastfm-actions').hidden=!configured;
+  $('lastfm-scrobbling-setting').hidden=!account;
+  const scrobbleToggle=$('lastfm-scrobbling');
+  scrobbleToggle.checked=!!scrobbling;
+  scrobbleToggle.disabled=lastFmBusy;
+  const scrobbleStatus=$('lastfm-scrobble-message');
+  scrobbleStatus.textContent=scrobbleMessage||'';
+  scrobbleStatus.hidden=!scrobbleMessage;
+  const show={
+    connect:configured&&!account&&!awaitingApproval,
+    manual:awaitingCallback,
+    finish:awaitingApproval&&!awaitingCallback,
+    'cancel-approval':awaitingApproval,
+    sync:account&&!importing,
+    stop:importing,
+    disconnect:account&&!importing,
+  };
+  for(const [action,visible] of Object.entries(show)){
+    const button=$('lastfm-'+action);
+    button.hidden=!visible;
+    button.disabled=lastFmBusy;
+  }
+  $('lastfm-sync').textContent=history?.checkpoint?'Resume import':'Import history';
+  const progressText=$('lastfm-progress');
+  progressText.hidden=!importing;
+  progressText.textContent=progress
+    ? 'Imported page '+progress.page.toLocaleString()+' of '+progress.totalPages.toLocaleString()
+    : 'Fetching listening history…';
+  const messageText=$('lastfm-message');
+  messageText.hidden=!message;
+  messageText.textContent=message||'';
+  $('lastfm-history').hidden=!account||!history;
+  if(history){
+    $('lastfm-history-title').textContent=history.count.toLocaleString()+
+      (history.count===1?' imported listen':' imported listens');
+    $('lastfm-recent').replaceChildren(...history.recent.map(listen=>element('li',null,
+      [listen.title,listen.artist,new Date(listen.playedAt*1000).toLocaleString()].filter(Boolean).join(' · '))));
+  }
+}
+async function useLastFm(action,...args){
+  if(lastFmBusy)return false;
+  lastFmBusy=true;
+  renderLastFm();
+  try{lastFmState=await action(...args);return true;}
+  catch(error){
+    const status=await api.lastFmStatus().catch(()=>lastFmState);
+    lastFmState={...status,message:error.message};
+    return false;
+  }finally{
+    lastFmBusy=false;
+    renderLastFm();
+  }
+}
+if(api.lastFmStatus){
+  api.subscribe('lastfm-status',renderLastFm);
+  $('lastfm-scrobbling').onchange=event=>useLastFm(api.setLastFmScrobbling,event.currentTarget.checked);
+  for(const [action,handler] of Object.entries(lastFmActions)){
+    $('lastfm-'+action).onclick=()=>useLastFm(handler);
+  }
+  $('lastfm-credentials').onsubmit=async event=>{
+    event.preventDefault();
+    if(await useLastFm(api.configureLastFm,$('lastfm-api-key').value,$('lastfm-secret').value)){
+      $('lastfm-credentials').reset();
+      $('lastfm-setup').open=false;
+      if($('settings-panel').open&&!$('settings-accounts').hidden)$('lastfm-connect').focus();
+    }
+  };
+}
+const settingsPanel=$('settings-panel');
+const settingsCategories=settingsPanel.querySelectorAll('[data-settings-view]');
+const libraryCategories=document.querySelectorAll('.sidebar nav button[data-view]');
+for(const button of [...libraryCategories,...settingsCategories])button.tabIndex=-1;
+const windowDrag=document.querySelector('.window-drag');
+const windowControls=document.querySelector('.window-controls');
 function selectSettings(section){
-  document.querySelectorAll('[data-settings-view]').forEach(button=>{
+  settingsCategories.forEach(button=>{
     const selected=button.dataset.settingsView===section;
     $(button.getAttribute('aria-controls')).hidden=!selected;
+    button.classList.toggle('active',selected);
     button.setAttribute('aria-pressed',String(selected));
   });
+  if(section==='accounts'&&api.lastFmStatus)void useLastFm(api.lastFmStatus);
 }
-function openSettings(section='library'){$('settings-notice').textContent='';selectSettings(section);if(!$('settings-panel').open)$('settings-panel').showModal();}
+function openSettings(section='library'){
+  $('settings-notice').textContent='';
+  selectSettings(section);
+  if(settingsPanel.open)return;
+  $('settings-'+section).scrollTop=0;
+  settingsPanel.showModal();
+  // The modal makes the underlying app inert, so bring its window chrome into the dialog.
+  settingsPanel.append(windowDrag,windowControls);
+}
 $('settings-open').onclick=()=>openSettings();
-document.querySelectorAll('[data-settings-view]').forEach(button=>button.onclick=()=>selectSettings(button.dataset.settingsView));
-$('settings-close').onclick=()=>$('settings-panel').close();
+settingsCategories.forEach(button=>button.onclick=()=>selectSettings(button.dataset.settingsView));
+$('settings-close').onclick=()=>settingsPanel.close();
 function openBatchTags(pendingOnly=false){
   const candidates=pendingOnly?batchTagEditor.pending(library.items):library.items;
-  $('settings-panel').close();batchTagEditor.open(candidates,{saveUndoPatch:!!library.musicSaveUndoPatch});
+  settingsPanel.close();batchTagEditor.open(candidates,{saveUndoPatch:!!library.musicSaveUndoPatch});
 }
 $('music-review-tags').onclick=()=>openBatchTags(true);
 $('music-batch-tags').onclick=()=>openBatchTags();
-$('settings-panel').addEventListener('close',()=>$('settings-open').focus());
+settingsPanel.addEventListener('close',()=>{
+  if(settingsPanel.open)return;
+  document.querySelector('.app-controls').before(windowDrag);
+  $('searchbar').before(windowControls);
+  $('lastfm-credentials').reset();
+  $('spotify-search-credentials').reset();
+  $('settings-open').focus();
+});
 $('engine').onclick=()=>run(async()=>{$('engine').disabled=true;try{update(await api.chooseEngine());if(library.engine)notify('libmpv connected. Pick something to play.');}finally{$('engine').disabled=false;}});
 $('developer-refresh-enabled').onchange=()=>run(async()=>{const checkbox=$('developer-refresh-enabled');checkbox.disabled=true;try{update(await api.setRefreshButton(checkbox.checked));}catch(error){checkbox.checked=!!library.developerRefreshEnabled;throw error;}finally{checkbox.disabled=false;}});
+$('developer-desktop-blur').onchange=()=>run(async()=>{
+  const checkbox=$('developer-desktop-blur');checkbox.disabled=true;
+  try{update(await api.setDesktopBlur(checkbox.checked));}
+  catch(error){checkbox.checked=!!library.desktopBlurEnabled;throw error;}
+  finally{checkbox.disabled=false;}
+});
 $('music-media-break').onchange=()=>run(async()=>{
   const input=$('music-media-break'),seconds=Number(input.value);input.disabled=true;
   try{
@@ -533,6 +1125,12 @@ $('music-track-number-padding').onchange=()=>run(async()=>{
   catch(error){checkbox.checked=library.musicTrackNumberPadding!==false;throw error;}
   finally{checkbox.disabled=false;}
 });
+$('music-show-scrobbles').onchange=()=>run(async()=>{
+  const checkbox=$('music-show-scrobbles');checkbox.disabled=true;
+  try{update(await api.setScrobbleDisplay(checkbox.checked));}
+  catch(error){checkbox.checked=!!library.musicShowScrobbles;throw error;}
+  finally{checkbox.disabled=false;}
+});
 $('music-save-undo-patch').onchange=()=>run(async()=>{
   const checkbox=$('music-save-undo-patch');checkbox.disabled=true;
   try{update(await api.setUndoPatchDefault(checkbox.checked));}catch(error){checkbox.checked=!!library.musicSaveUndoPatch;throw error;}finally{checkbox.disabled=false;}
@@ -546,12 +1144,16 @@ $('developer-refresh').oncontextmenu=event=>{
 $('developer-tools-open').onclick=()=>run(async()=>{if($('settings-panel').open)$('settings-panel').close();return api.openDevTools();});
 $('developer-canvas-open').onclick=()=>run(async()=>{if($('settings-panel').open)$('settings-panel').close();return api.openCanvas();});
 $('developer-designer-open').onclick=()=>run(async()=>{if($('settings-panel').open)$('settings-panel').close();return api.openAnimationDesigner();});
-$('search').oninput=render;$('sort').onchange=render;
+$('search').oninput=()=>render({scrollTop:0});$('sort').onchange=render;
 const control=action=>run(async()=>update(await api.control(action),{playbackOnly:true}));
 for(const [id,action] of Object.entries({previous:'previous',next:'next','show-video':'show',fullscreen:'fullscreen',subtitles:'subtitles',audio:'audio'}))$(id).onclick=()=>control(action);
 $('play').onclick=()=>{if(playback.intermission){control('pause');}else if(playback.idle && library.current){run(async()=>update(await api.play(library.current,library.queue)));}else if(!library.current){const playable=playableItems(),first=playable[0];if(first)run(async()=>update(await api.play(first.id,playable.map(x=>x.id))));else notify(view==='game'?'Use a game tile to launch it in Steam.':'Add a media folder to get started.');}else control('pause');};
-$('seek').onchange=()=>{seekInteracting=false;seekNeedsSnap=true;cancelSeekFrame();return run(()=>api.control('seek',Number($('seek').value)));};
+$('seek').onchange=()=>{
+  seekInteracting=false;seekNeedsSnap=true;cancelSeekFrame();
+  if(!mainScrub.active)return seekPlayback('seek',Number($('seek').value));
+};
 const volumeInput=$('volume-control');
+const VOLUME_STORAGE_KEY='mumedia.volume';
 function renderVolumeMeter(){
   // The cone spans 0–100 px: its cap is centered at 93 with a 7 px radius.
   // The invisible input extends 8 px past the knob's travel at each end.
@@ -569,28 +1171,91 @@ function renderVolumeMeter(){
   const x=number(start+travel*fraction),r=number(1.25+5.75*fraction),knob=$('volume-meter-knob');
   knob.setAttribute('cx',x);knob.setAttribute('cy',cy);knob.setAttribute('r',r);
 }
-volumeInput.oninput=()=>{renderVolumeMeter();return run(()=>api.control('volume',Number(volumeInput.value)));};
+volumeInput.oninput=()=>{
+  const value=volumeInput.value;
+  renderVolumeMeter();
+  try{localStorage.setItem(VOLUME_STORAGE_KEY,value);}catch{}
+  return run(()=>api.control('volume',Number(value)));
+};
+try{
+  const saved=localStorage.getItem(VOLUME_STORAGE_KEY);
+  const value=Number(saved);
+  if(saved?.trim()&&Number.isFinite(value)){
+    volumeInput.value=value;
+    void run(()=>api.control('volume',Number(volumeInput.value)));
+  }
+}catch{}
 renderVolumeMeter();
-$('queue-toggle').onclick=()=>{$('queue-panel').hidden=!$('queue-panel').hidden;};$('close-queue').onclick=()=>{$('queue-panel').hidden=true;};
+$('queue-toggle').onclick=()=>{
+  $('queue-panel').hidden=!$('queue-panel').hidden;
+  if(!$('queue-panel').hidden)lyricsPanel.setOpen(false);
+};
+$('close-queue').onclick=()=>{$('queue-panel').hidden=true;};
+$('lyrics-toggle').onclick=()=>{
+  const open=$('lyrics-panel').hidden;
+  if(open)$('queue-panel').hidden=true;
+  lyricsPanel.setOpen(open);
+};
 const releasePlaybackSpace=bindPlaybackSpace(document,()=>$('play').click());
 window.addEventListener('pagehide',releasePlaybackSpace,{once:true});
 document.addEventListener('keydown',e=>{
-  if($('settings-panel').open||isPlaybackInput(document.activeElement)||e.composedPath().some(isPlaybackInput)||document.activeElement.tagName==='BUTTON')return;
-  if(e.key==='ArrowRight')run(()=>api.control('seek',(playback.position||0)+10));
-  if(e.key==='ArrowLeft')run(()=>api.control('seek',(playback.position||0)-10));
+  if(e.defaultPrevented||e.isComposing)return;
+  if(e.key==='Tab'&&e.ctrlKey&&!e.altKey&&!e.metaKey){
+    const dialog=Array.from(document.querySelectorAll('dialog[open]')).find(node=>node!==settingsPanel);
+    if(dialog)return;
+    const categories=Array.from(settingsPanel.open?settingsCategories:libraryCategories)
+      .filter(button=>!button.disabled&&!button.hidden);
+    if(!categories.length)return;
+    e.preventDefault();
+    const direction=e.shiftKey?-1:1;
+    const current=categories.findIndex(button=>button.classList.contains('active'));
+    const next=current<0?(e.shiftKey?categories.length-1:0):(current+direction+categories.length)%categories.length;
+    categories[next].click();
+    if(settingsPanel.open&&(!settingsPanel.contains(document.activeElement)||document.activeElement.closest('[hidden]'))){
+      $('settings-close').focus();
+    }
+    return;
+  }
+  const focused=document.activeElement,path=e.composedPath();
+  const inInput=isPlaybackInput(focused)||path.some(isPlaybackInput);
+  const seekStep=seekArrowMilliseconds(e);
+  if(seekStep){
+    if(document.querySelector('dialog[open]')||mediaMenu||
+      (inInput&&!path.includes($('seek')))||!playback.current||playback.idle)return;
+    e.preventDefault();
+    seekNeedsSnap=true;cancelSeekFrame();
+    return seekPlayback('seek-relative',seekStep/1000);
+  }
+  if($('settings-panel').open||inInput||focused.tagName==='BUTTON')return;
   if(e.key==='F11'){e.preventDefault();control('fullscreen');}
 });
 api.subscribe('playback-shortcut',()=>$('play').click());
 api.subscribe('library',update);api.subscribe('notice',notify);
+if(api.scrobbleLibrary)api.subscribe('scrobble-library-changed',reason=>{
+  if(reason==='account'){scrobbleIndex=null;scrobbleCovers.setBackground([]);render();}
+  if(library.musicShowScrobbles)void refreshScrobbleLibrary();
+});
 api.subscribe('playback',s=>{
   const changed=library.current!==s.current || library.index!==s.index || library.queue.length!==s.queue.length || library.queue.some((id,i)=>id!==s.queue[i]);
   playback=s;library.current=s.current;library.queue=s.queue;library.index=s.index;
   // syncAlbumAnchor(); // Centered artwork experiment.
   if(changed){renderQueue();syncPlayingTracks();}
-  const item=currentItem(s.current);nowPlayingItem=item;
+  const item=currentItem(s.current),nowTitle=$('now-title');
+  if(item?.id!==nowPlayingItem?.id){
+    if(item?.kind==='music'||item?.kind==='video'){
+      nowTitle.tabIndex=0;
+      if(item.kind==='music')bindSongContext(item,nowTitle);
+      else bindVideoContext(item,nowTitle);
+    }else{
+      nowTitle.removeAttribute('tabindex');
+      nowTitle.onpointerdown=nowTitle.oncontextmenu=nowTitle.onkeydown=null;
+    }
+  }
+  nowPlayingItem=item;
+  lyricsPanel.update(item,s);
   waveformSeek.update(item);
   coverPalette.update(item);
-  $('now-title').textContent=item?.title||'Nothing playing yet';
+  nowTitle.textContent=item?.title||'Nothing playing yet';
   $('now-detail').textContent=item?[item.tags?.artist||item.folder,item.tags?.album,item.format].filter(Boolean).join(' · '):'Find something you love.';
   if(s.intermission)$('now-detail').textContent='Changing to '+s.intermission.label+' · '+Math.max(0,Math.ceil((s.intermission.until-Date.now())/1000))+'s · Play to continue now';
   const nextArtworkKey=item?.kind==='music'?artworkKey(item):item?.id||null;
@@ -601,9 +1266,13 @@ api.subscribe('playback',s=>{
   playPauseIcon.setPlaying(!!s.current&&!s.paused&&!s.idle);
   $('elapsed').textContent=time(s.position);$('duration').textContent=time(s.duration);
   updateSeekProgress(s);
-  if(document.activeElement!==volumeInput&&Number.isFinite(s.volume)){volumeInput.value=s.volume;renderVolumeMeter();}
+  if(!s.idle&&document.activeElement!==volumeInput&&Number.isFinite(s.volume)){volumeInput.value=s.volume;renderVolumeMeter();}
 });
-run(async()=>update(await api.library()));
+run(async()=>{
+  update(await api.library());
+  restoreLyricsContext();
+  window.addEventListener('hashchange',()=>restoreLyricsContext({locationOnly:true}));
+});
 
 function updateWindowState(state){
   if(!state)return;

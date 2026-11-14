@@ -8,7 +8,7 @@ let nativeApi;
 
 // Query Windows at the real pointer position. Do not change native hit testing
 // or depend on which mouse messages Chromium chooses to forward.
-function readNativeResizeHit(host,pointOverride){
+function readPointerTarget(host,pointOverride){
   if(!nativeApi){
     const koffi=require('koffi'),user32=koffi.load('user32.dll');
     const point=koffi.struct('MuMediaBorderPoint',{x:'long',y:'long'});
@@ -21,12 +21,18 @@ function readNativeResizeHit(host,pointOverride){
     };
   }
   const point=pointOverride||{};
-  if(!pointOverride&&!nativeApi.cursor(point))return 0;
+  if(!pointOverride&&!nativeApi.cursor(point))return null;
   const hwnd=host.getNativeWindowHandle().readBigUInt64LE(0);
   const target=nativeApi.windowAt(point);
-  if(!target)return 0;
+  if(!target)return null;
   const root=nativeApi.root(target,2); // GA_ROOT: reject other windows covering this one.
-  if(!root||nativeApi.address(root)!==hwnd)return 0;
+  return root&&nativeApi.address(root)===hwnd?{point,hwnd}:null;
+}
+
+function readNativeResizeHit(host,pointOverride){
+  const target=readPointerTarget(host,pointOverride);
+  if(!target)return 0;
+  const {point,hwnd}=target;
   const packed=((BigInt(point.y)&65535n)<<16n)|(BigInt(point.x)&65535n);
   return Number(nativeApi.hit(hwnd,0x84,0,packed)); // WM_NCHITTEST
 }

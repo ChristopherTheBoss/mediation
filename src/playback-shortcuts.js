@@ -5,6 +5,12 @@ function isPlaybackInput(element){
   );
 }
 
+function seekArrowMilliseconds(event){
+  if(event.altKey||event.metaKey||(event.ctrlKey&&event.shiftKey))return 0;
+  const direction=event.key==='ArrowLeft'?-1:event.key==='ArrowRight'?1:0;
+  return direction*(event.ctrlKey?100:event.shiftKey?5000:1000);
+}
+
 function bindButtonFocusNavigation(doc){
   const root=doc.documentElement;
   function pointer(){root.dataset.focusNavigation='pointer';}

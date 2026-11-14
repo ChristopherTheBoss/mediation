@@ -24,7 +24,7 @@ The Rust backend opens existing SQLite libraries directly. On the first launch w
 
 Use **µmedia.lnk** in the project folder. Right-click it, choose **Show more options** if needed, then **Pin to taskbar**. It targets Electron directly, uses the same data/ library as Start µmedia.cmd, checks the Rust backend before opening, and starts without a command window. Startup failures point to data/startup.log.
 
-Run **npm run shortcut** to recreate the shortcut after moving the checkout or editing src/assets/mumedia.svg. The generator exports a PNG and multi-size Windows icon, assigns the same application identity as the running windows, and shows the shortcut in Explorer. The shortcut contains machine-specific absolute paths and is ignored by Git.
+Run **npm run icon** to render `src/assets/logo.html` into a transparent PNG and a multi-size Windows icon. Run **npm run shortcut** to export the icons and recreate the shortcut after moving the checkout. The shortcut uses the same application identity as the running windows, contains machine-specific absolute paths, and is ignored by Git.
 
 ## Rust backend
 

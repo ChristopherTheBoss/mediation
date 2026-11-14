@@ -40,6 +40,15 @@ test('user volume changes are applied directly and survive the native fade',()=>
   assert.equal(f.fade.state({}).volume,40);f.advance(110);assert.equal(f.values.volume,'40');
   assert.deepEqual(volumeWrites(f),[['set','volume',40]]);
 });
+test('a selected playback rate takes effect after the current ramp and survives the next ramp',()=>{
+  const f=fixture();
+  f.fade.toggle();f.advance(110);f.fade.setSpeed(.75);
+  assert.equal(f.values.speed,'0.625');
+  f.advance(110);assert.equal(f.values.speed,'0.75');
+  f.fade.toggle();assert.ok(Math.abs(f.fade.pending.start-(12.345-rampDistance(220,.75)))<1e-9);
+  f.advance(120);f.fade.setSpeed(1.5);
+  f.advance(110);assert.equal(f.values.speed,'1.5');
+});
 test('seeking cancels deceleration, pauses, removes only our filter and restores speed',()=>{
   const f=fixture();f.fade.toggle();f.advance(50);f.fade.restore({pause:true});f.values['time-pos']='99';f.advance(1000);
   assert.equal(f.values.pause,'yes');assert.equal(f.values['time-pos'],'99');assert.equal(f.values.speed,'1');assert.equal(f.fade.audioFilterActive,false);
@@ -62,11 +71,11 @@ test('failed seeks clean up the native filter, restore speed and leave playback 
   const f=fixture(),command=f.fade.command;f.fade.command=(...args)=>{if(args[0]==='seek')throw Error('seek failed');command(...args);};
   f.fade.toggle();f.advance(220);assert.deepEqual(f.errors,['seek failed']);assert.equal(f.values.pause,'yes');assert.equal(f.values.speed,'1');assert.equal(f.fade.audioFilterActive,false);
 });
-test('Mpv keeps internal holds immediate and routes user pause and volume through the controller',()=>{
+test('Mpv keeps internal holds immediate and routes user pause, volume and speed through the controller',()=>{
   const {Mpv}=require('../src/mpv.cjs'),calls=[],player=Object.create(Mpv.prototype);
-  player.pauseFade={toggle:()=>calls.push('toggle'),setVolume:v=>calls.push(['volume',v]),restore:options=>calls.push(['restore',options])};player.rawCommand=(...a)=>calls.push(a);
-  player.command('cycle','pause');player.command('set','volume',20);player.command('set','pause','yes');player.command('seek',3,'absolute');player.command('stop');
-  assert.deepEqual(calls,['toggle',['volume',20],['restore',{pause:false}],['set','pause','yes'],['restore',{pause:true}],['seek',3,'absolute'],['restore',{pause:false}],['stop']]);
+  player.pauseFade={toggle:()=>calls.push('toggle'),setVolume:v=>calls.push(['volume',v]),setSpeed:v=>calls.push(['speed',v]),restore:options=>calls.push(['restore',options])};player.rawCommand=(...a)=>calls.push(a);
+  player.command('cycle','pause');player.command('set','volume',20);player.command('set','speed',1.5);player.command('set','pause','yes');player.command('seek',3,'absolute');player.command('stop');
+  assert.deepEqual(calls,['toggle',['volume',20],['speed',1.5],['restore',{pause:false}],['set','pause','yes'],['restore',{pause:true}],['seek',3,'absolute'],['restore',{pause:false}],['stop']]);
 });
 test('resume installs native fade-in before seeking and does not animate the volume property',()=>{
   const f=fixture();f.fade.toggle();f.advance(220);f.fade.toggle();

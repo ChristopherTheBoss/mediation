@@ -2,11 +2,11 @@
 use crate::models::MediaTags;
 use lofty::{
     config::ParseOptions,
-    file::{AudioFile, TaggedFileExt},
+    file::{AudioFile, FileType, TaggedFileExt},
     probe::Probe,
     tag::{Accessor, ItemKey},
 };
-use std::path::Path;
+use std::{collections::HashMap, path::Path, process::Command};
 
 fn clean(value: &str) -> Option<String> {
     let text: String = value
@@ -58,13 +58,19 @@ pub fn read(file: &Path, music: bool) -> (MediaTags, Option<f64>) {
     };
     // A damaged audio stream may still have useful tags. Unsupported files retain
     // the filename fallback and remain playable through libmpv.
-    let Ok(tagged) = load(music).or_else(|_| load(false)) else {
+    let Ok(tagged) = load(true).or_else(|_| load(false)) else {
+        if !music {
+            return probe_video(file, false).unwrap_or_default();
+        }
         return (MediaTags {
             vinyl_side: music.then(|| folder_side(file)).flatten(),
             disc_number: music.then(|| folder_disc(file)).flatten(),
             ..MediaTags::default()
         }, None);
     };
+    if !music && tagged.file_type() != FileType::Mp4 {
+        return probe_video(file, false).unwrap_or_default();
+    }
     let tags: Vec<_> = tagged
         .primary_tag()
         .into_iter()
@@ -82,6 +88,8 @@ pub fn read(file: &Path, music: bool) -> (MediaTags, Option<f64>) {
         album: text(ItemKey::AlbumTitle),
         album_artist: text(ItemKey::AlbumArtist),
         genre: text(ItemKey::Genre),
+        comment: (!music).then(|| text(ItemKey::Comment)).flatten(),
+        description: (!music).then(|| text(ItemKey::Description)).flatten(),
         year: tags
             .iter()
             .find_map(|tag| tag.date())
@@ -93,11 +101,63 @@ pub fn read(file: &Path, music: bool) -> (MediaTags, Option<f64>) {
         disc_total: positive(tags.iter().find_map(|tag| tag.disk_total())),
         vinyl_side: vinyl.map(|(side, _)| side).or_else(|| music.then(|| folder_side(file)).flatten()),
     };
-    let duration = tagged.properties().duration().as_secs_f64();
-    (
-        metadata,
-        (duration.is_finite() && duration > 0.0).then_some(duration),
-    )
+    let duration = positive_duration(tagged.properties().duration().as_secs_f64());
+    if !music && (duration.is_none() || metadata == MediaTags::default()) {
+        if let Some((container_tags, container_duration)) = probe_video(file, false) {
+            let tags = if metadata == MediaTags::default() { container_tags } else { metadata };
+            return (tags, duration.or(container_duration));
+        }
+    }
+    (metadata, duration)
+}
+
+fn positive_duration(seconds: f64) -> Option<f64> {
+    (seconds.is_finite() && seconds > 0.0).then_some(seconds)
+}
+
+pub(crate) fn probe_video(file: &Path, matroska: bool) -> Option<(MediaTags, Option<f64>)> {
+    // Only probe local files. Keep external playlist and network protocols out of the probe.
+    let mut command = Command::new("ffprobe");
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::CommandExt;
+        command.creation_flags(0x08000000); // CREATE_NO_WINDOW
+    }
+    let output = command
+        .args([
+            "-v", "error", "-protocol_whitelist", "file", "-format_whitelist",
+            "mov,matroska,webm,avi,asf,mpegts,mpeg,mpegvideo",
+            "-show_entries", "format=duration,format_name:format_tags", "-of", "json", "-i",
+        ])
+        .arg(file)
+        .output()
+        .ok()?;
+    if !output.status.success() {
+        return None;
+    }
+    let response: serde_json::Value = serde_json::from_slice(&output.stdout).ok()?;
+    let format = response.get("format")?;
+    if matroska && !format.get("format_name")?.as_str()?.split(',').any(|name| name == "matroska") {
+        return None;
+    }
+    let tags: HashMap<_, _> = format.get("tags").and_then(|tags| tags.as_object())
+        .into_iter().flatten().map(|(key, value)| (key.to_ascii_lowercase(), value)).collect();
+    let text = |key| tags.get(key).and_then(|value| value.as_str()).and_then(clean);
+    let year = text("date_released").or_else(|| text("date_release")).or_else(|| text("date")).or_else(|| text("year"))
+        .and_then(|value| value.get(..4)?.parse::<u32>().ok()).filter(|year| *year > 0);
+    let duration = format.get("duration").and_then(|value| value.as_str())
+        .and_then(|value| value.parse().ok()).and_then(positive_duration);
+    Some((MediaTags {
+        title: text("title"),
+        artist: text("artist"),
+        album: text("album"),
+        album_artist: text("album_artist"),
+        genre: text("genre"),
+        comment: text("comment"),
+        description: text("description").or_else(|| text("synopsis")),
+        year,
+        ..MediaTags::default()
+    }, duration))
 }
 
 #[cfg(test)]
