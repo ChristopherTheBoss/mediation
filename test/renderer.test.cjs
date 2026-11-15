@@ -180,6 +180,11 @@ test('virtual albums reuse covers warmed outside the DOM, and mount only rows ne
   scrollTo(50);
   await flush();
   assert.equal(tile(50).querySelector('img'),image);
+  const touchedTile=tile(50);
+  assert.equal(touchedTile.classList.contains('touched'),false);
+  touchedTile.dispatchEvent(new w.MouseEvent('mouseenter'));
+  touchedTile.dispatchEvent(new w.MouseEvent('mouseleave'));
+  assert.equal(touchedTile.classList.contains('touched'),true);
 
   scrollTo(22);
   await flush();
@@ -187,6 +192,8 @@ test('virtual albums reuse covers warmed outside the DOM, and mount only rows ne
   scrollTo(50);
   await flush();
   assert.equal(tile(50).querySelector('img'),image,'detaching within the wider range preserves the prepared image');
+  assert.notEqual(tile(50),touchedTile);
+  assert.equal(tile(50).classList.contains('touched'),true,'remounting preserves the touched class');
 
   scrollTo(159);
   await flush();
@@ -199,6 +206,214 @@ test('virtual albums reuse covers warmed outside the DOM, and mount only rows ne
   assert.equal(decoded.length,2);
   assert.equal(tile(50).querySelector('img'),decoded[1],'leaving the wider range releases the prepared image');
   w.dispatchEvent(new w.Event('pagehide'));
+});
+
+test('count-sized album browsing fills ahead while idle and prioritizes a scroll jump',async t=>{
+  const dom=new JSDOM(fs.readFileSync(path.join(__dirname,'../src/index.html'),'utf8'),{
+    runScripts:'outside-only',pretendToBeVisual:true,url:'https://mumedia.local/',
+  });
+  t.after(()=>dom.window.close());
+  const {window:w}=dom,doc=w.document,requests=[],reads=[];
+  const data={items:[],folders:[],favorites:[],positions:{},queue:[],index:-1,musicShowScrobbles:true};
+  const album=index=>({id:'remote-'+index,releaseId:'release',title:'Album '+index,artist:'Band',playtimeMs:1500-index});
+  w.reel={
+    library:async()=>data,subscribe:()=>{},
+    scrobbleBrowse:async()=>({session:1,count:1500,tracks:1500,counts:[],cachedCovers:[]}),
+    scrobbleRange:async(_session,start,end)=>{
+      requests.push([start,end]);
+      if(requests.length===1)await new Promise(resolve=>reads.push(resolve));
+      return Array.from({length:end-start},(_,index)=>album(start+index));
+    },
+    scrobbleAlbum:async id=>({...album(Number(id.slice(7))),tracks:[{id:'track',title:'Deferred track list',artist:'Band',aliases:[],plays:2}]}),
+  };
+  loadRenderer(w,{width:520,height:160});
+  const flush=()=>new Promise(resolve=>setImmediate(resolve));
+  await flush();
+  doc.querySelector('[data-view="music"]').click();
+  await flush();
+  assert.equal(doc.querySelector('#result-count').textContent,'1500 albums · 1500 tracks');
+  assert.ok(parseFloat(doc.querySelector('#grid').style.height)>100000);
+  assert.ok(doc.querySelector('.album-grid-placeholder'));
+  assert.equal(doc.querySelector('.album-title'),null);
+  reads.shift()();
+  await flush();
+  assert.equal(doc.querySelector('.album-title').textContent,'Album 0');
+  const afterFirst=requests.length;
+  await new Promise(resolve=>setTimeout(resolve,125));
+  assert.ok(requests.length>afterFirst,'background batches continue without scrolling');
+  const main=doc.querySelector('main');
+  const stride=(520-44)/3+12+42+24;
+  main.scrollTop=48+Math.floor(1200/3)*stride;
+  const beforeJump=requests.length;
+  main.dispatchEvent(new w.Event('scroll'));
+  await flush();
+  assert.ok(requests[beforeJump][0]>=1197);
+  const tile=doc.querySelector('[data-album-index="1200"] .album-open');
+  assert.ok(tile,'the jump loads the destination before the middle');
+  rightClick(w,tile);
+  await flush();
+  assert.equal(doc.querySelector('.ghost-track .track-title').textContent,'Deferred track list');
+  doc.querySelector('#albums-back').click();
+  assert.ok(doc.querySelector('[data-album-index="1200"] .album-open'));
+  w.dispatchEvent(new w.Event('pagehide'));
+});
+
+test('view transitions wait for the visible albums and yield to the latest navigation',async t=>{
+  const dom=new JSDOM(fs.readFileSync(path.join(__dirname,'../src/index.html'),'utf8'),{
+    runScripts:'outside-only',pretendToBeVisual:true,url:'https://mumedia.local/',
+  });
+  t.after(()=>dom.window.close());
+  const {window:w}=dom,doc=w.document,transitions=[],browse=[],ranges=[];
+  const data={items:[song('film','Visible video',{}, {kind:'video'})],folders:[],favorites:[],
+    positions:{},queue:[],index:-1,musicShowScrobbles:true};
+  const album=index=>({id:'remote-'+index,releaseId:'release',title:'Album '+index,artist:'Band'});
+  doc.startViewTransition=options=>{
+    const callback=typeof options==='function'?options:options.update;
+    const transition={skipTransition(){}};
+    transition.updateCallbackDone=Promise.resolve().then(callback);
+    transition.ready=transition.finished=transition.updateCallbackDone;
+    transitions.push(transition);
+    return transition;
+  };
+  w.reel={
+    library:async()=>data,subscribe:()=>{},scrobbleCounts:async()=>[],closeScrobbleBrowse:async()=>{},
+    scrobbleBrowse:()=>new Promise(resolve=>{
+      const session=browse.length+1;
+      browse.push(()=>resolve({session,count:1500,tracks:1500,counts:[],cachedCovers:[]}));
+    }),
+    scrobbleRange:(session,start,end)=>new Promise(resolve=>{
+      ranges.push({session,start,deliver:()=>resolve(Array.from({length:end-start},(_,index)=>album(start+index)))});
+    }),
+  };
+  loadRenderer(w,{width:520,height:160});
+  const flush=()=>new Promise(resolve=>setImmediate(resolve));
+  const navigate=view=>doc.querySelector('.nav[data-view="'+view+'"]').click();
+  const category=()=>doc.querySelector('.nav.active').dataset.view;
+  await flush();
+
+  navigate('music');
+  await flush();
+  assert.equal(transitions.length,0,'the outgoing view stays interactive during the count request');
+  assert.equal(category(),'all');
+  browse[0]();
+  await flush();
+  assert.equal(transitions.length,0,'the count alone does not start the transition');
+  assert.equal(category(),'all');
+  assert.equal(ranges[0].start,0);
+  ranges[0].deliver();
+  await flush();
+  assert.equal(doc.querySelector('.album-title').textContent,'Album 0');
+  assert.equal(transitions.length,1,'the entrance proceeds once the visible rows are ready');
+
+  navigate('video');
+  await flush();
+  assert.equal(category(),'video');
+  navigate('music');
+  await flush();
+  assert.equal(transitions.length,2,'a second Music request is still waiting');
+  navigate('favorites');
+  await flush();
+  assert.equal(category(),'favorites');
+  assert.equal(transitions.length,3);
+  browse[1]();
+  await flush();
+  assert.equal(category(),'favorites','a stale browse response cannot restore the abandoned view');
+  assert.equal(transitions.length,3);
+  w.dispatchEvent(new w.Event('pagehide'));
+});
+
+test('playback and a Last.fm refresh keep the visible album rows mounted',async t=>{
+  const dom=new JSDOM(fs.readFileSync(path.join(__dirname,'../src/index.html'),'utf8'),{
+    runScripts:'outside-only',pretendToBeVisual:true,url:'https://mumedia.local/',
+  });
+  t.after(()=>dom.window.close());
+  const {window:w}=dom,doc=w.document,listeners={};
+  const items=[song('a','First',{album:'Alpha'}),song('b','Second',{album:'Beta'})];
+  const data={items,folders:[],favorites:[],positions:{},queue:[],index:-1,musicShowScrobbles:true};
+  let sessions=0,allowRefresh;
+  const rowsBySession=new Map();
+  w.reel={
+    library:async()=>structuredClone(data),subscribe:(name,fn)=>listeners[name]=fn,
+    scrobbleBrowse:async({local})=>{
+      const session=++sessions;
+      const rows=[
+        ...local.map(({key,title,artist})=>({key,title,artist})),
+        ...['Ghost A','Ghost B'].map((title,index)=>({id:'ghost-'+index,title,artist:'Band',releaseId:'release'})),
+      ].map((row,index)=>({...row,playtimeMs:100*session-index}));
+      rowsBySession.set(session,rows);
+      return {session,count:rows.length,tracks:4,counts:[],cachedCovers:[]};
+    },
+    scrobbleRange:async(session,start,end)=>{
+      if(session===2)await new Promise(resolve=>allowRefresh=resolve);
+      return structuredClone(rowsBySession.get(session).slice(start,end));
+    },
+    play:async(id,queue)=>structuredClone({...data,current:id,queue,index:queue.indexOf(id)}),
+    control:async()=>structuredClone({...data,current:'a',queue:['a'],index:0}),
+  };
+  loadRenderer(w);
+  const flush=()=>new Promise(resolve=>setImmediate(resolve));
+  await flush();
+  doc.querySelector('[data-view="music"]').click();
+  await flush();
+  const currentTiles=()=>[...doc.querySelectorAll('.album-group')];
+  const original=currentTiles();
+  assert.equal(original.length,4);
+  original[0].querySelector('.album-open').click();
+  await flush();
+  listeners.playback({current:'a',queue:['a'],index:0,paused:false,idle:false,position:10,duration:90,volume:70});
+  doc.querySelector('#play').click();
+  await flush();
+  original[1].querySelector('.album-open').dispatchEvent(new w.MouseEvent('dblclick',{bubbles:true}));
+  await flush();
+  assert.equal(sessions,1,'playback responses never start a new browse');
+  assert.deepEqual(currentTiles(),original);
+  assert.equal(doc.querySelector('.current-album'),original[1]);
+
+  listeners['scrobble-library-changed']('history');
+  await flush();
+  assert.equal(typeof allowRefresh,'function');
+  assert.deepEqual(currentTiles(),original,'old tiles stay up until the replacement rows arrive');
+  assert.equal(doc.querySelector('.album-grid-placeholder'),null);
+  allowRefresh();
+  await flush();
+  assert.deepEqual(currentTiles(),original,'unchanged albums keep their DOM nodes');
+  assert.equal(original[0].album.playtimeMs,200);
+  w.dispatchEvent(new w.Event('pagehide'));
+});
+
+test('Favorites shows Last.fm loved tracks with local matches and external links',async t=>{
+  const dom=new JSDOM(fs.readFileSync(path.join(__dirname,'../src/index.html'),'utf8'),{
+    runScripts:'outside-only',pretendToBeVisual:true,url:'https://mumedia.local/',
+  });
+  t.after(()=>dom.window.close());
+  const {window:w}=dom,doc=w.document,listeners={},played=[],opened=[];
+  const items=[song('a','Local song',{artist:'The Band'}),song('b','My favorite',{artist:'Elsewhere'})];
+  const library={items,folders:[],favorites:['b'],positions:{},queue:[],index:-1};
+  const remoteUrl='https://www.last.fm/music/Another+Band/_/Remote+song';
+  let loved=[{title:'local SONG',artist:'The  Band'},
+    {title:'Remote song',artist:'Another Band',url:remoteUrl}];
+  w.reel={library:async()=>library,subscribe:(name,fn)=>listeners[name]=fn,
+    lastFmLovedTracks:async()=>loved,openLastFmTrack:async url=>opened.push(url),
+    play:async (id,ids)=>{played.push([id,[...ids]]);return {...library,current:id,queue:ids,index:0};},
+  };
+  loadRenderer(w);
+  const flush=()=>new Promise(resolve=>setImmediate(resolve));
+  await flush();
+  doc.querySelector('[data-view=favorites]').click();
+  const cards=()=>[...doc.querySelectorAll('.card h3')].map(title=>title.textContent);
+  assert.deepEqual(cards(),['Local song','My favorite','Remote song']);
+  assert.match(doc.querySelector('.card:not(.lastfm-loved)').textContent,/Loved on Last.fm/);
+  doc.querySelector('.card:not(.lastfm-loved) .cover').click();
+  doc.querySelector('.lastfm-loved .cover').click();
+  await flush();
+  assert.deepEqual(played,[['a',['a','b']]]);
+  assert.deepEqual(opened,[remoteUrl]);
+  const search=doc.querySelector('#search');
+  search.value='Another Band';search.dispatchEvent(new w.Event('input'));
+  assert.deepEqual(cards(),['Remote song']);
+  search.value='';search.dispatchEvent(new w.Event('input'));
+  loved=[];listeners['lastfm-loved-changed']();await flush();
+  assert.deepEqual(cards(),['My favorite']);
 });
 
 test('renderer imports a library, searches, favorites, starts queue and updates playback controls',async()=>{

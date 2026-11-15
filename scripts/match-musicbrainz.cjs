@@ -1,9 +1,11 @@
 const { readFile, stat } = require('node:fs/promises');
+const path = require('node:path');
 const { parseArgs } = require('node:util');
 const { matchMusicBrainz, matchMusicBrainzBatch } = require('../src/musicbrainz-match.cjs');
 const { createMusicBrainzCatalog } = require('../src/musicbrainz-postgres.cjs');
 const { lastFmIdentity } = require('../src/lastfm-identity.cjs');
 const { defaultEditionFor, resolveDefaultEditions } = require('../src/musicbrainz-editions.cjs');
+const { refreshScrobblePlaytime } = require('../src/scrobble-library.cjs');
 
 async function generateHistoryCatalog(directory, history, output, resume) {
   const { lastFmSourceKey, readLastFmInputs, readLastFmCatalogKeys, saveLastFmCatalog } = require('../src/lastfm-catalog.cjs');
@@ -124,6 +126,7 @@ async function main() {
   }
   if (editionsOnly) {
     const editions = await updateDefaultEditions(directory, output, country);
+    refreshScrobblePlaytime(path.join(path.dirname(output), 'library.sqlite'), output);
     process.stdout.write(JSON.stringify({ catalog: output, defaultEditions: editions.size, country }, null, 2) + '\n');
     return;
   }
@@ -138,6 +141,7 @@ async function main() {
     }
     const summary = await generateHistoryCatalog(directory, history, output, values.resume);
     const editions = await updateDefaultEditions(directory, output, country);
+    refreshScrobblePlaytime(history, output);
     process.stdout.write(JSON.stringify({ ...summary, defaultEditions: editions.size, country }, null, 2) + '\n');
     return;
   }
@@ -162,6 +166,7 @@ async function main() {
     const { saveLastFmCatalog } = require('../src/lastfm-catalog.cjs');
     saveLastFmCatalog(output, inputs, matches);
     editions = await updateDefaultEditions(directory, output, country);
+    refreshScrobblePlaytime(path.join(path.dirname(output), 'library.sqlite'), output);
     matches.forEach((match, index) => { match.lastfm = lastFmIdentity(inputs[index]); });
   } else {
     const observations = matches.filter(match => match.album.match).map(match => ({

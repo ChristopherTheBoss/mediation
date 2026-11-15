@@ -33,3 +33,8 @@ CREATE TABLE IF NOT EXISTS lastfm_sync (
 CREATE TABLE IF NOT EXISTS lastfm_import_checkpoint (
  account TEXT PRIMARY KEY COLLATE NOCASE, checkpoint TEXT NOT NULL
 );
+CREATE TABLE IF NOT EXISTS lastfm_loved_tracks (
+ account TEXT NOT NULL COLLATE NOCASE, artist TEXT NOT NULL, title TEXT NOT NULL,
+ loved_at INTEGER CHECK(loved_at > 0), track_mbid TEXT NOT NULL, artist_mbid TEXT NOT NULL, url TEXT,
+ PRIMARY KEY (account, artist, title)
+) WITHOUT ROWID;

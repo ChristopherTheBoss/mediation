@@ -39,6 +39,17 @@ pub struct LastFmHistory {
 }
 
 #[derive(Debug, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct LastFmLovedTrack {
+    pub title: String,
+    pub artist: String,
+    pub loved_at: Option<i64>,
+    pub track_mbid: String,
+    pub artist_mbid: String,
+    pub url: Option<String>,
+}
+
+#[derive(Debug, Serialize, Deserialize)]
 pub struct LastFmCheckpoint {
     pub from: i64,
     pub page: i64,

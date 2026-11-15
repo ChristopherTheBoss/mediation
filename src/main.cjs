@@ -9,7 +9,8 @@ const {VideoThumbnails}=require('./video-thumbnails.cjs');
 const {rememberPosition,playbackStartPosition}=require('./resume-position.cjs');
 const {mediaBoundary,mediaBreakDuration,createMediaBreak,MAX_MEDIA_BREAK_MS}=require('./media-break.cjs');
 const {createLastFmAccount}=require('./lastfm.cjs');
-const {loadScrobbleLibrary}=require('./scrobble-library.cjs');
+const {lastFmTrackUrl}=require('./lastfm-identity.cjs');
+const {loadScrobbleLibrary,loadScrobbleAlbum,loadScrobbleCounts,startScrobbleBrowse,updateScrobblePlaytime}=require('./scrobble-library.cjs');
 const {createSpotifySearch}=require('./spotify-search.cjs');
 const {ScrobbleCovers}=require('./scrobble-covers.cjs');
 protocol.registerSchemesAsPrivileged([{scheme:'mumedia-art',privileges:{standard:true,secure:true}}]);
@@ -83,7 +84,7 @@ function prepareLastFmApprovalWindow(){
     }
   };
 }
-function sendPlayback(){send('playback',{...last,current:queue[index]||null,index,queue,intermission:mediaBreak.pending,lyricLoop,playbackRate});}
+function sendPlayback(extra){send('playback',{...last,current:queue[index]||null,index,queue,intermission:mediaBreak.pending,lyricLoop,playbackRate,...extra});}
 function applyLyricsPitch(){
   const current=mpv?.get('pitch');
   if(current==null)return;
@@ -195,7 +196,8 @@ function updateScrub({phase,id,token,position,rate}={}){
 }
 function save(){const value=JSON.parse(JSON.stringify({positions:state.positions,positionSavedAt:state.positionSavedAt||{},dll:state.dll}));saveChain=saveChain.catch(()=>{}).then(()=>backend.call('playback.save',value));return saveChain;}
 async function saveForPlayback(){try{await save();}catch(e){send('notice','Could not save playback position: '+e.message);}}
-function snapshot(){return {items,folders:state.folders,favorites:state.favorites,positions:state.positions,queue,index,current:queue[index]||null,engine:!!mpv,engineAvailable:process.platform==='win32'&&!!findMpvLibrary(state.dll),developerRefreshEnabled:backendSettings.developer_refresh_button==='1',desktopBlurEnabled:process.platform==='win32'&&backendSettings.developer_desktop_blur==='1',forceSrgbEnabled:colorProfile.enabled,forceSrgbActive:colorProfile.active,musicShowScrobbles:backendSettings.music_show_scrobbles==='1',musicTrackNumberPadding:backendSettings.music_pad_track_numbers!=='0',musicMediaBreakMs:mediaBreakDuration(backendSettings),musicSaveUndoPatch:backendSettings.music_save_undo_patch==='1',steamSource:backendSettings.steam_source||''};}
+function playbackSnapshot(){return {positions:state.positions,queue,index,current:queue[index]||null,engine:!!mpv,engineAvailable:process.platform==='win32'&&!!findMpvLibrary(state.dll)};}
+function snapshot(){return {items,folders:state.folders,favorites:state.favorites,...playbackSnapshot(),developerRefreshEnabled:backendSettings.developer_refresh_button==='1',desktopBlurEnabled:process.platform==='win32'&&backendSettings.developer_desktop_blur==='1',forceSrgbEnabled:colorProfile.enabled,forceSrgbActive:colorProfile.active,musicShowScrobbles:backendSettings.music_show_scrobbles==='1',musicTrackNumberPadding:backendSettings.music_pad_track_numbers!=='0',musicMediaBreakMs:mediaBreakDuration(backendSettings),musicSaveUndoPatch:backendSettings.music_save_undo_patch==='1',steamSource:backendSettings.steam_source||''};}
 function remember(){rememberPosition(state,items.find(item=>item.id===queue[index]),last);}
 function acceptLibrary(value){
   const sequence=backend.sequenceOf(value);
@@ -321,7 +323,7 @@ async function playAt(next,{fullscreen=false,reason='selected',startAt}={}){
   const request=++playRequest;mediaBreak.cancel();
   const item=items.find(x=>x.id===queue[next]);
   if(!item || item.kind==='game') throw new Error('This file is no longer in the library. Rescan your folders.');
-  remember();await saveForPlayback();if(request!==playRequest||app.isQuitting)return snapshot();engine();
+  remember();await saveForPlayback();if(request!==playRequest||app.isQuitting)return playbackSnapshot();engine();
   const resume=playbackStartPosition(state,item,{reason,startAt});
   const startFullscreen=fullscreen&&item.kind==='video';
   const load=()=>{
@@ -333,17 +335,17 @@ async function playAt(next,{fullscreen=false,reason='selected',startAt}={}){
     if(startFullscreen)mpv.command('set','pause','yes');
     lastFm?.startPlayback(null);
     mpv.command('loadfile',item.path,'replace',-1,'start='+resume+',vid='+(item.kind==='video'?'auto':'no'));
-    index=next;last={position:resume,duration:0,idle:false};
+    index=next;last={position:resume,duration:0,idle:false,paused:startFullscreen,volume:playbackVolume};
     mpv.command('set','speed',playbackRate);
     applyLyricsPitch();
     mpv.command('set','pause',startFullscreen?'yes':'no');
-    send('library',snapshot());
+    sendPlayback({engine:true});
   };
   if(startFullscreen){
     // Show and load the video under black, avoiding a windowed-video flash.
     await enterFullscreen({showWhenCovered:true,prepare:load});
   }else load();
-  return snapshot();
+  return playbackSnapshot();
 }
 function handle(name,fn){ipcMain.handle(name,async(event,...args)=>{
   if(event.sender!==win.webContents || event.senderFrame!==win.webContents.mainFrame) throw new Error('Untrusted request');
@@ -368,7 +370,12 @@ app.whenReady().then(async()=>{
   albumPalettes=new AlbumPalettes(asset=>backend.call('palette.generate',{asset},60000));
   const steamArtwork=new SteamArtwork(dataDirectory,{inspect:data=>nativeImage.createFromBuffer(data).getSize()});
   let scrobbleLibraryRequest,scrobbleLibraryRevision=0;
+  let scrobbleBrowse,browseSession=0;
   let scrobbleCovers=new Map(),scrobbleAlbums=new Map();
+  function closeScrobbleBrowse(){
+    scrobbleBrowse?.worker.close();
+    scrobbleBrowse=null;
+  }
   const spotifySearch=createSpotifySearch({directory:dataDirectory,safeStorage,openExternal:uri=>shell.openExternal(uri)});
   const scrobbleArtwork=new ScrobbleCovers(dataDirectory,{nativeImage});
   protocol.handle('mumedia-art',request=>{
@@ -420,11 +427,14 @@ app.whenReady().then(async()=>{
   const animationDesigner=createAnimationDesigner(win,{icon:windowIcon,onTogglePlayback});
   lastFm=createLastFmAccount({
     directory:dataDirectory,safeStorage,openExternal:url=>shell.openExternal(url),backend,
+    updatePlaytime:account=>updateScrobblePlaytime(dataDirectory,account),
     changed:status=>send('lastfm-status',status),prepareApprovalWindow:prepareLastFmApprovalWindow,
+    lovedChanged:()=>send('lastfm-loved-changed'),
     historyChanged:reason=>{
       scrobbleLibraryRevision++;
+      closeScrobbleBrowse();
       scrobbleArtwork.cancelPrefetch();
-      if(reason==='account'){scrobbleCovers.clear();scrobbleAlbums.clear();}
+      if(reason==='account'){scrobbleCovers.clear();scrobbleAlbums.clear();send('lastfm-loved-changed');}
       send('scrobble-library-changed',reason??'history');
     },
   });
@@ -454,17 +464,86 @@ app.whenReady().then(async()=>{
     if(!album||(trackId!=null&&!track))throw new Error('This item is no longer in the imported music library.');
     return spotifySearch.open(album,track);
   });
+  handle('music:scrobble-browse',async options=>{
+    if(backendSettings.music_show_scrobbles!=='1')return null;
+    if(!Array.isArray(options?.local)||typeof options.query!=='string'||
+        !['title','recent','playtime'].includes(options.sort)||
+        !options.local.every(row=>row&&typeof row.key==='string'&&typeof row.title==='string'&&
+          typeof row.artist==='string'&&Number.isFinite(row.latest)&&Number.isSafeInteger(row.trackCount)&&
+          typeof row.visible==='boolean'&&Array.isArray(row.sources)&&row.sources.every(track=>
+            Array.isArray(track)&&track.length===4&&track.slice(0,3).every(value=>typeof value==='string')&&
+            Number.isSafeInteger(track[3])&&track[3]>=0)))throw new Error('Invalid album browse request.');
+    closeScrobbleBrowse();
+    const account=lastFm.account(), session=++browseSession;
+    const worker=startScrobbleBrowse(dataDirectory,account,options);
+    const browse={session,worker};
+    scrobbleBrowse=browse;
+    try{
+      const [result,cachedCovers]=await Promise.all([worker.ready,scrobbleArtwork.cachedKeys()]);
+      return scrobbleBrowse===browse?{...result,session,cachedCovers}:null;
+    }catch(error){
+      if(scrobbleBrowse!==browse||backendSettings.music_show_scrobbles!=='1')return null;
+      closeScrobbleBrowse();
+      throw error;
+    }
+  });
+  handle('music:close-scrobble-browse',closeScrobbleBrowse);
+  handle('music:scrobble-range',async(session,start,end)=>{
+    const browse=scrobbleBrowse;
+    if(!browse||browse.session!==session)return null;
+    if(!Number.isSafeInteger(start)||!Number.isSafeInteger(end)||start<0||end<=start||end-start>256)
+      throw new Error('Invalid album range.');
+    try{
+      const albums=await browse.worker.range(start,end);
+      if(scrobbleBrowse!==browse)return null;
+      for(const album of albums)if(album.id&&album.releaseId){
+        scrobbleCovers.set(album.id,album.releaseId);
+        if(!scrobbleAlbums.get(album.id)?.tracks)scrobbleAlbums.set(album.id,album);
+      }
+      return albums;
+    }catch(error){
+      if(scrobbleBrowse!==browse)return null;
+      throw error;
+    }
+  });
+  handle('music:scrobble-album',async id=>{
+    if(backendSettings.music_show_scrobbles!=='1'||!scrobbleCovers.has(id))return null;
+    const account=lastFm.account(),revision=scrobbleLibraryRevision;
+    const album=await loadScrobbleAlbum(dataDirectory,account,id);
+    if(lastFm.account()!==account||scrobbleLibraryRevision!==revision||
+        backendSettings.music_show_scrobbles!=='1')return null;
+    if(album)scrobbleAlbums.set(id,album);
+    return album;
+  });
+  handle('music:scrobble-counts',async sources=>{
+    if(backendSettings.music_show_scrobbles!=='1')return [];
+    if(!Array.isArray(sources)||!sources.every(row=>Array.isArray(row)&&row.length===3&&row.every(value=>typeof value==='string')))
+      throw new Error('Invalid track history request.');
+    const account=lastFm.account(),revision=scrobbleLibraryRevision;
+    const counts=await loadScrobbleCounts(dataDirectory,account,sources);
+    return lastFm.account()===account&&scrobbleLibraryRevision===revision?counts:[];
+  });
   handle('spotify:confirm-match',spotifySearch.confirm);
   win.webContents.on('did-start-loading',spotifySearch.dismiss);
+  win.webContents.on('did-start-loading',closeScrobbleBrowse);
   win.webContents.on('render-process-gone',()=>scrobbleArtwork.cancelPrefetch());
+  win.webContents.on('render-process-gone',closeScrobbleBrowse);
   win.on('closed',()=>scrobbleArtwork.cancelPrefetch());
+  win.on('closed',closeScrobbleBrowse);
   handle('music:scrobble-library',async()=>{
     if(backendSettings.music_show_scrobbles!=='1')return {albums:[],counts:[]};
     const account=lastFm.account();
     const revision=scrobbleLibraryRevision;
-    if(scrobbleLibraryRequest?.account!==account||scrobbleLibraryRequest?.revision!==revision){
+    // The catalog matcher can run outside Electron while this window stays open.
+    const catalogPath=path.join(dataDirectory,'lastfm-catalog.sqlite');
+    const catalogStamp=(await Promise.all([catalogPath,catalogPath+'-wal'].map(async file=>{
+      const stat=await require('node:fs/promises').stat(file,{bigint:true}).catch(()=>null);
+      return stat&&`${stat.ino}:${stat.size}:${stat.mtimeNs}`;
+    }))).join('|');
+    if(scrobbleLibraryRequest?.account!==account||scrobbleLibraryRequest?.revision!==revision||
+        scrobbleLibraryRequest.catalogStamp!==catalogStamp){
       const pending=loadScrobbleLibrary(dataDirectory,account);
-      const request={account,revision,pending};
+      const request={account,revision,catalogStamp,pending};
       scrobbleLibraryRequest=request;
       pending.catch(()=>{if(scrobbleLibraryRequest===request)scrobbleLibraryRequest=null;});
     }
@@ -483,6 +562,13 @@ app.whenReady().then(async()=>{
   handle('lastfm:cancel-approval',lastFm.cancelApproval);
   handle('lastfm:disconnect',lastFm.disconnect);
   handle('lastfm:sync',lastFm.sync);
+  handle('lastfm:loved',lastFm.lovedTracks);
+  handle('lastfm:sync-loved',lastFm.syncLoved);
+  handle('lastfm:open-track',async url=>{
+    const track=lastFmTrackUrl(url);
+    if(!track)throw new Error('Invalid Last.fm track link.');
+    await shell.openExternal(track);
+  });
   handle('lastfm:scrobbling',lastFm.setScrobbling);
   handle('lastfm:stop',lastFm.stop);
   handle('developer:open',()=>developerCanvas.open());
@@ -509,7 +595,7 @@ app.whenReady().then(async()=>{
   });
   handle('music:scrobbles-toggle',async enabled=>{
     if(typeof enabled!=='boolean')throw new Error('Invalid scrobble display setting');
-    if(!enabled)scrobbleArtwork.cancelPrefetch();
+    if(!enabled){scrobbleArtwork.cancelPrefetch();closeScrobbleBrowse();}
     return publishLibrary(await backend.call('settings.set',{key:'music_show_scrobbles',value:enabled}));
   });
   handle('music:undo-patch-default',async enabled=>{
@@ -676,10 +762,10 @@ app.whenReady().then(async()=>{
           if(scrubSession)last={...last,volume:playbackVolume};
         }
       }
-      return snapshot();
+      return playbackSnapshot();
     }
     if(!mpv) throw new Error('Play a file first, or choose libmpv to enable playback.');
-    if(action==='pause'&&mediaBreak.pending){await mediaBreak.finish();return snapshot();}
+    if(action==='pause'&&mediaBreak.pending){await mediaBreak.finish();return playbackSnapshot();}
     if(['next','previous','stop','seek','seek-relative'].includes(action)){++playRequest;mediaBreak.cancel();}
     if(action==='stop'||((action==='seek'||action==='seek-relative')&&Number.isFinite(value)))clearLyricLoop();
     if(action==='pause') mpv.command('cycle','pause');
@@ -692,7 +778,7 @@ app.whenReady().then(async()=>{
     else if(action==='subtitles') mpv.command('cycle','sid');
     else if(action==='audio') mpv.command('cycle','aid');
     else if(action==='stop'){remember();mpv.command('stop');await save();}
-    return snapshot();
+    return playbackSnapshot();
   });
   let autosave;
   win.on('closed',()=>{clearInterval(autosave);app.quit();});

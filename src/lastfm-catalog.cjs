@@ -1,4 +1,5 @@
 const { DatabaseSync } = require('node:sqlite');
+const { randomUUID } = require('node:crypto');
 const { lastFmIdentity, lastFmTrackUrl } = require('./lastfm-identity.cjs');
 
 function readLastFmInputs(file) {
@@ -34,6 +35,13 @@ function readLastFmCatalogKeys(file) {
   } finally {
     db.close();
   }
+}
+
+function changePlaytimeRevision(db) {
+  db.exec(`CREATE TABLE IF NOT EXISTS lastfm_match_revision (
+    id INTEGER PRIMARY KEY CHECK (id=1), revision TEXT NOT NULL
+  )`);
+  db.prepare('INSERT OR REPLACE INTO lastfm_match_revision VALUES (1, ?)').run(randomUUID());
 }
 
 function saveLastFmCatalog(file, inputs, matches) {
@@ -84,6 +92,7 @@ function saveLastFmCatalog(file, inputs, matches) {
         result.artist.match?.mbid ?? null, releaseGroup, result.track.match?.mbid ?? null,
         result.track.match?.trackMbid ?? null, JSON.stringify(result));
     }
+    if (inputs.length) changePlaytimeRevision(db);
     db.exec('COMMIT;');
   } finally {
     db.close();
@@ -128,6 +137,7 @@ function saveDefaultEditions(file, editions) {
     for (const [albumMbid, edition] of editions) {
       insert.run(albumMbid, edition.mbid, JSON.stringify(edition));
     }
+    changePlaytimeRevision(db);
     db.exec('COMMIT;');
   } finally {
     db.close();

@@ -1,6 +1,6 @@
 //! Small, explicit command surface shared by the desktop adapter and tests.
 use crate::{
-    models::{LastFmCheckpoint, LastFmListen, Snapshot},
+    models::{LastFmCheckpoint, LastFmListen, LastFmLovedTrack, Snapshot},
     scanner, steam,
     store::Store,
 };
@@ -62,6 +62,11 @@ struct LastFmPage {
 struct LastFmImport {
     account: String,
     through: i64,
+}
+#[derive(Deserialize)]
+struct LastFmLovedTracks {
+    account: String,
+    tracks: Vec<LastFmLovedTrack>,
 }
 #[derive(Deserialize)]
 struct Setting {
@@ -309,6 +314,15 @@ impl Service {
                 Ok(serde_json::to_value(
                     self.store.lastfm_history(&input.account)?,
                 )?)
+            }
+            "lastfm.loved" => {
+                let input: LastFmAccount = serde_json::from_value(params)?;
+                Ok(serde_json::to_value(self.store.lastfm_loved_tracks(&input.account)?)?)
+            }
+            "lastfm.saveLoved" => {
+                let input: LastFmLovedTracks = serde_json::from_value(params)?;
+                self.store.save_lastfm_loved_tracks(&input.account, &input.tracks)?;
+                Ok(Value::Null)
             }
             "lastfm.append" => {
                 let input: LastFmPage = serde_json::from_value(params)?;

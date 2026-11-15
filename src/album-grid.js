@@ -1,11 +1,11 @@
 // TanStack calculates the vertical window. CSS Grid lays out the tiles within it.
-function createAlbumGrid({ grid, scroll, createTile, viewportChanged, tilesChanged }) {
+function createAlbumGrid({ grid, scroll, createTile, rangeChanged, viewportChanged, tilesChanged }) {
   const { Virtualizer, elementScroll, observeElementOffset } = TanStackVirtual;
   const tiles = new Map();
   const tileWindow = document.createElement('div');
   tileWindow.className = 'album-grid-window';
   let albums = [], layout = null, active = false, updating = false;
-  let firstMounted = -1, lastMounted = -1;
+  let firstMounted = -1, lastMounted = -1, pendingFocus = null;
   let reportRect, reportOffset;
   const virtualizer = new Virtualizer({
     enabled: false,
@@ -34,7 +34,7 @@ function createAlbumGrid({ grid, scroll, createTile, viewportChanged, tilesChang
   });
   const unmount = virtualizer._didMount();
 
-  function renderWindow({ resized = false, scrollDelta = 0 } = {}) {
+  function renderWindow({ resized = false, scrollDelta = 0, dataChanged = false } = {}) {
     const rows = virtualizer.getVirtualItems();
     const first = (rows[0]?.index ?? 0) * layout.columns;
     const end = rows.length ? Math.min(albums.length, (rows.at(-1).index + 1) * layout.columns) : 0;
@@ -43,7 +43,8 @@ function createAlbumGrid({ grid, scroll, createTile, viewportChanged, tilesChang
     if (mountChanged || resized) {
       tileWindow.style.top = (rows.length ? rows[0].start - layout.margin : 0) + 'px';
     }
-    if (mountChanged) {
+    let changed = mountChanged;
+    if (mountChanged || dataChanged) {
       for (const [index, tile] of tiles) {
         if (index >= first && index < end) continue;
         tile.remove();
@@ -52,11 +53,23 @@ function createAlbumGrid({ grid, scroll, createTile, viewportChanged, tilesChang
       // Preserve the existing nodes in the overlap, including their focus and animations.
       let next = tileWindow.firstElementChild;
       for (let index = first; index < end; index++) {
-        const tile = tiles.get(index);
+        let tile = tiles.get(index);
+        const album = albums[index];
+        if (tile && tile.album !== album) {
+          if (next === tile) next = tile.nextElementSibling;
+          tile.remove();
+          tile = null;
+          changed = true;
+        }
         if (tile) {
           next = tile.nextElementSibling;
         } else {
-          const tile = createTile(albums[index]);
+          tile = album ? createTile(album) : document.createElement('div');
+          if (!album) {
+            tile.className = 'album-grid-placeholder';
+            tile.setAttribute('aria-hidden', 'true');
+          }
+          tile.album = album;
           tile.dataset.albumIndex = index;
           tileWindow.insertBefore(tile, next);
           tiles.set(index, tile);
@@ -65,9 +78,18 @@ function createAlbumGrid({ grid, scroll, createTile, viewportChanged, tilesChang
       firstMounted = first;
       lastMounted = end;
     }
-    viewportChanged(albums, range ? range.startIndex * layout.columns : 0,
-      range ? Math.min(albums.length, (range.endIndex + 1) * layout.columns) : 0);
-    if (mountChanged || resized) tilesChanged({ resized, scrollDelta });
+    const visibleStart = range ? range.startIndex * layout.columns : 0;
+    const visibleEnd = range ? Math.min(albums.length, (range.endIndex + 1) * layout.columns) : 0;
+    viewportChanged(albums, visibleStart, visibleEnd, dataChanged);
+    rangeChanged?.(albums, first, end, visibleStart, visibleEnd);
+    if (changed || resized) tilesChanged({ resized, scrollDelta });
+    if (pendingFocus !== null) {
+      const button = tiles.get(pendingFocus)?.querySelector('.album-open');
+      if (button) {
+        pendingFocus = null;
+        if (document.activeElement === document.body || tileWindow.contains(document.activeElement)) button.focus();
+      }
+    }
   }
 
   function readLayout() {
@@ -77,11 +99,12 @@ function createAlbumGrid({ grid, scroll, createTile, viewportChanged, tilesChang
     const gap = parseFloat(styles.rowGap);
     const captionHeight = parseFloat(styles.getPropertyValue('--album-caption-height'));
     const headingGap = parseFloat(styles.getPropertyValue('--album-heading-gap'));
+    const hasCaption = styles.getPropertyValue('--album-caption-display').trim() !== 'none';
     const bounds = grid.getBoundingClientRect();
     const columns = Math.max(1, Math.floor((bounds.width + columnGap) / (minCover + columnGap)));
     const coverSize = Math.max(minCover, (bounds.width - columnGap * (columns - 1)) / columns);
     return {
-      columns, gap, rowHeight: coverSize + headingGap + captionHeight,
+      columns, gap, rowHeight: coverSize + (hasCaption ? headingGap + captionHeight : 0),
       margin: bounds.top - scroll.getBoundingClientRect().top - scroll.clientTop + scroll.scrollTop,
       paddingEnd: parseFloat(scrollStyles.paddingBottom) || 0,
       viewport: { width: scroll.clientWidth, height: scroll.clientHeight },
@@ -139,6 +162,7 @@ function createAlbumGrid({ grid, scroll, createTile, viewportChanged, tilesChang
     if (!active) return;
     active = false;
     albums = [];
+    pendingFocus = null;
     tiles.clear();
     firstMounted = lastMounted = -1;
     tileWindow.replaceChildren();
@@ -156,11 +180,12 @@ function createAlbumGrid({ grid, scroll, createTile, viewportChanged, tilesChang
     const tile = event.target.closest('.album-group');
     if (!tile) return;
     const next = Number(tile.dataset.albumIndex) + (event.shiftKey ? -1 : 1);
-    if (next < 0 || next >= albums.length || tiles.has(next)) return;
+    if (next < 0 || next >= albums.length || tiles.get(next)?.album) return;
     event.preventDefault();
+    pendingFocus = next;
     scroll.scrollTop = rowTop(next, layout);
     reportOffset(scroll.scrollTop, false);
-    tiles.get(next)?.querySelector('.album-open').focus();
+    renderWindow();
   }
   tileWindow.addEventListener('keydown', continueTab);
 
@@ -174,15 +199,24 @@ function createAlbumGrid({ grid, scroll, createTile, viewportChanged, tilesChang
         return;
       }
       active = true;
+      if (albums === next && tileWindow.isConnected) {
+        if (scroll.scrollTop !== scrollTop) {
+          scroll.scrollTop = scrollTop;
+          reportOffset(scroll.scrollTop, false);
+        }
+        renderWindow({dataChanged:true});
+        return;
+      }
       albums = next;
-      tiles.clear();
+      pendingFocus = null;
       firstMounted = lastMounted = -1;
-      tileWindow.replaceChildren();
       if (!tileWindow.isConnected) grid.replaceChildren(tileWindow);
       configure(readLayout(), scrollTop);
-      renderWindow();
+      renderWindow({ dataChanged: true });
     },
+    refresh() { if (active) renderWindow({ dataChanged: true }); },
     tiles: () => tiles.values(),
+    mountedRange: () => [firstMounted, lastMounted],
     clear,
     destroy() {
       clear();

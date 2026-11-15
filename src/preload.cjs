@@ -11,6 +11,9 @@ contextBridge.exposeInMainWorld('reel',{
   cancelLastFmApproval:()=>invoke('lastfm:cancel-approval'),
   disconnectLastFm:()=>invoke('lastfm:disconnect'),
   syncLastFm:()=>invoke('lastfm:sync'),
+  lastFmLovedTracks:()=>invoke('lastfm:loved'),
+  syncLastFmLoved:()=>invoke('lastfm:sync-loved'),
+  openLastFmTrack:url=>invoke('lastfm:open-track',url),
   setLastFmScrobbling:enabled=>invoke('lastfm:scrobbling',enabled),
   stopLastFm:()=>invoke('lastfm:stop'),
   windowControl:action=>invoke('window:control',action),
@@ -23,6 +26,11 @@ contextBridge.exposeInMainWorld('reel',{
   setTrackNumberPadding:enabled=>invoke('music:padding-toggle',enabled),
   setScrobbleDisplay:enabled=>invoke('music:scrobbles-toggle',enabled),
   scrobbleLibrary:()=>invoke('music:scrobble-library'),
+  scrobbleBrowse:options=>invoke('music:scrobble-browse',options),
+  closeScrobbleBrowse:()=>invoke('music:close-scrobble-browse'),
+  scrobbleRange:(session,start,end)=>invoke('music:scrobble-range',session,start,end),
+  scrobbleAlbum:id=>invoke('music:scrobble-album',id),
+  scrobbleCounts:sources=>invoke('music:scrobble-counts',sources),
   scrobbleCover:(album,release,cacheOnly)=>invoke('music:scrobble-cover',album,release,cacheOnly),
   openSpotifyAlbum:id=>invoke('music:open-spotify-album',id),
   spotifySearchStatus:()=>invoke('spotify:search-status'),
@@ -54,7 +62,7 @@ contextBridge.exposeInMainWorld('reel',{
   chooseEngine:()=>invoke('engine:choose'),play:(id,ids)=>invoke('player:play',id,ids),
   control:(action,value)=>invoke('player:control',action,value),
   subscribe:(channel,callback)=>{
-    if(!['library','playback','notice','window-state','playback-shortcut','lastfm-status','scrobble-library-changed'].includes(channel)) throw new Error('Unsupported event');
+    if(!['library','playback','notice','window-state','playback-shortcut','lastfm-status','lastfm-loved-changed','scrobble-library-changed'].includes(channel)) throw new Error('Unsupported event');
     const handler=(_event,data)=>callback(data);ipcRenderer.on(channel,handler);
     return ()=>ipcRenderer.removeListener(channel,handler);
   }

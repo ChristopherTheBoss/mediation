@@ -6,7 +6,8 @@ const path = require('node:path');
 const vm = require('node:vm');
 const { DatabaseSync } = require('node:sqlite');
 const { saveLastFmCatalog, saveDefaultEditions, readDefaultEditionIds, saveSpotifyAlbumIds } = require('../src/lastfm-catalog.cjs');
-const { loadScrobbleLibrary } = require('../src/scrobble-library.cjs');
+const { loadScrobbleLibrary, loadScrobbleAlbum, startScrobbleBrowse,
+  refreshScrobblePlaytime, updateScrobblePlaytime } = require('../src/scrobble-library.cjs');
 const { ScrobbleCovers } = require('../src/scrobble-covers.cjs');
 
 function fixtureDirectory(t) {
@@ -41,10 +42,45 @@ test('counts each imported play and merges aliases by matched recording for the 
   assert.deepEqual(data.albums.map(album => [album.releaseId, album.date, album.tracks[0].plays]), [['edition', '1995-06', 3]]);
   assert.equal(data.albums[0].tracks.length, 1);
   assert.equal(data.albums[0].playtimeMs, 375000);
+  function storedTotals() {
+    const db = new DatabaseSync(path.join(directory, 'library.sqlite'), { readOnly: true });
+    try {
+      const sql = 'SELECT album_id, playtime_ms FROM lastfm_album_playtime WHERE account=? ORDER BY playtime_ms DESC, album_id';
+      assert.match(db.prepare('EXPLAIN QUERY PLAN ' + sql).get('first').detail, /lastfm_album_playtime_rank/);
+      return db.prepare(sql).all('first').map(row => Object.values(row));
+    } finally { db.close(); }
+  }
+  assert.deepEqual(storedTotals(), [['group', 375000]]);
   const updated = new DatabaseSync(path.join(directory, 'library.sqlite'));
   updated.prepare("INSERT INTO lastfm_listens VALUES ('First', 4, 'Title', 'Artist', 'Album', 'new-track-id', '', '', NULL, NULL)").run();
   updated.close();
+  await updateScrobblePlaytime(directory, 'first');
+  assert.deepEqual(storedTotals(), [['group', 500000]]);
   assert.equal((await loadScrobbleLibrary(directory, 'first')).albums[0].playtimeMs, 500000);
+  const rematch = { ...result, album: { match: { mbid: 'other', name: 'Another album' } },
+    track: { match: { mbid: 'other-recording', name: 'Title', length: 60000 } } };
+  saveLastFmCatalog(catalog, [matches[0]], [rematch]);
+  saveDefaultEditions(catalog, new Map([
+    ['group', { mbid: 'edition', tracks: {} }], ['other', { mbid: 'other-edition', tracks: {} }],
+  ]));
+  refreshScrobblePlaytime(path.join(directory, 'library.sqlite'), catalog);
+  assert.deepEqual(storedTotals(), [['other', 180000], ['group', 125000]]);
+  const browse = startScrobbleBrowse(directory, 'first', {
+    sort: 'playtime', query: 'remaster',
+    local: [{ key: 'local', title: 'Another album', artist: 'Artist', latest: 0, visible: false, trackCount: 1,
+      sources: [['Artist', 'Title', 'Album', 125000]] }],
+  });
+  try {
+    const overview = await browse.ready;
+    assert.deepEqual([overview.count, overview.tracks], [1, 1]);
+    assert.equal(overview.albums, undefined);
+    const [album] = await browse.range(0, 1);
+    assert.equal(album.id, 'group');
+    assert.equal(album.playtimeMs, 125000);
+    assert.equal(album.tracks, undefined);
+    const detail = await loadScrobbleAlbum(directory, 'first', album.id);
+    assert.equal(detail.tracks[0].plays, 1);
+  } finally { await browse.close(); }
   assert.deepEqual(await loadScrobbleLibrary(directory, null), { albums: [], counts: [] });
 });
 

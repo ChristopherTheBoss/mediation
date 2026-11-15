@@ -8,7 +8,7 @@ const vm=require('node:vm');
 const {fixture}=require('./helpers/backend.cjs');
 
 test('library selection and next-track playback continue when saving bookmarks fails',async t=>{
-  const f=fixture(t),handlers=new Map(),notices=[],players=[],windows=[];
+  const f=fixture(t),handlers=new Map(),notices=[],players=[],windows=[],events=[];
   const source=path.resolve(__dirname,'../src/main.cjs'),actualRequire=createRequire(source);
   const items=['a','b','c'].map(id=>({id,title:id,path:id+'.flac',kind:'music'}));
   items[0].tags={title:'Stars & Sky',artist:'A+B',album:'Live / 2026'};
@@ -35,7 +35,7 @@ test('library selection and next-track playback continue when saving bookmarks f
     }
   }
   class Window extends EventEmitter{
-    constructor(){super();windows.push(this);this.webContents=new EventEmitter();Object.assign(this.webContents,{mainFrame:{},setWindowOpenHandler(){},send:(channel,value)=>{if(channel==='notice')notices.push(value);}});}
+    constructor(){super();windows.push(this);this.webContents=new EventEmitter();Object.assign(this.webContents,{mainFrame:{},setWindowOpenHandler(){},send:(channel,value)=>{events.push([channel,value]);if(channel==='notice')notices.push(value);}});}
     isDestroyed(){return false;}setAppDetails(){}setMenu(menu){this.menu=menu;}setTitle(){}getAccentColor(){return false;}
     show(){this.visible=true;}hide(){this.visible=false;this.emit('hide');}focus(){this.focused=true;}
     isFullScreen(){return !!this.fullscreen;}
@@ -223,12 +223,18 @@ test('library selection and next-track playback continue when saving bookmarks f
     assert.equal((await control(event,'lyrics-loop',{id:'a',start:12345,end:15678})).ok,true);
   });
   storageUnavailable=true;
+  events.length=0;
   const selected=await handlers.get('player:play')(event,'b',['a','b','c']);
   assert.equal(selected.ok,true);assert.equal(selected.value.current,'b');assert.equal(selected.value.positions.a,34);
   assert.deepEqual(players[0].commands.at(-5),['set','ab-loop-b','no']);
   assert.deepEqual(players[0].commands.at(-2),['set','speed',1.5]);
   const next=await handlers.get('player:control')(event,'next');
   assert.equal(next.ok,true);assert.equal(next.value.current,'c');
+  const paused=await control(event,'pause');
+  assert.equal(paused.ok,true);
+  for(const response of [selected,next,paused])assert.equal(Object.hasOwn(response.value,'items'),false);
+  assert.equal(events.some(([channel])=>channel==='library'),false);
+  assert.deepEqual(events.filter(([channel])=>channel==='playback').map(([,event])=>event.current),['b','c']);
   assert.deepEqual(players[0].commands.filter(command=>command[0]==='loadfile').map(command=>command[1]),['a.flac','b.flac','c.flac']);
   players[0].emit('state',{position:0,duration:0,idle:true});
   const commandsBeforeIdleChange=players[0].commands.length;

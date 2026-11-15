@@ -2,7 +2,7 @@
 //! Transactions roll back automatically if any statement returns an error.
 use crate::{
     models::{
-        Game, LastFmCheckpoint, LastFmHistory, LastFmListen, Media, MediaTags, ScanResult,
+        Game, LastFmCheckpoint, LastFmHistory, LastFmListen, LastFmLovedTrack, Media, MediaTags, ScanResult,
         Snapshot, State, SteamResult,
     },
     paths,
@@ -129,6 +129,35 @@ impl Store {
             bail!("Unknown music item");
         }
         Ok(())
+    }
+
+    pub fn lastfm_loved_tracks(&self, account: &str) -> Result<Vec<LastFmLovedTrack>> {
+        let mut statement = self.connection.prepare(
+            "SELECT title, artist, loved_at, track_mbid, artist_mbid, url FROM lastfm_loved_tracks
+             WHERE account=?1 ORDER BY loved_at DESC, artist, title",
+        )?;
+        let tracks = statement.query_map([account], |row| {
+            Ok(LastFmLovedTrack {
+                title: row.get(0)?, artist: row.get(1)?, loved_at: row.get(2)?,
+                track_mbid: row.get(3)?, artist_mbid: row.get(4)?, url: row.get(5)?,
+            })
+        })?;
+        Ok(tracks.collect::<rusqlite::Result<_>>()?)
+    }
+
+    pub fn save_lastfm_loved_tracks(&self, account: &str, tracks: &[LastFmLovedTrack]) -> Result<()> {
+        self.transaction(|connection| {
+            connection.execute("DELETE FROM lastfm_loved_tracks WHERE account=?1", [account])?;
+            let mut insert = connection.prepare(
+                "INSERT INTO lastfm_loved_tracks (account, artist, title, loved_at, track_mbid, artist_mbid, url)
+                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)",
+            )?;
+            for track in tracks {
+                insert.execute(params![account, track.artist, track.title, track.loved_at,
+                    track.track_mbid, track.artist_mbid, track.url])?;
+            }
+            Ok(())
+        })
     }
 
     pub fn lastfm_history(&self, account: &str) -> Result<LastFmHistory> {

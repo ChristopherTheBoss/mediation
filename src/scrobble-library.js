@@ -27,7 +27,12 @@ function indexScrobbleLibrary({ albums = [], counts = [], cachedCovers = [] }) {
     playsBySource.get(key).push(row);
   }
   function trackFor(item, album) {
-    return album && trackNames.get(album.id).get(scrobbleNameKey(item.tags?.title || item.title, item.tags?.artist));
+    const key = scrobbleNameKey(item.tags?.title || item.title, item.tags?.artist);
+    if (!album) return;
+    if (trackNames.has(album.id)) return trackNames.get(album.id).get(key);
+    const matches = album.tracks.filter(track => [[track.title, track.artist], ...track.aliases]
+      .some(names => scrobbleNameKey(...names) === key));
+    return matches.length === 1 ? matches[0] : undefined;
   }
   return {
     albums,
@@ -72,6 +77,7 @@ function createScrobbleCoverQueue(root, {
   let scrollTimer = null, scrollTop = root.scrollTop, backward = false;
   let cacheReads = 0, cachePending = [], cacheScrolling = false;
   let backgroundTimer = null, backgroundRequest = null, backgroundItems = [];
+  const backgroundKeys = new Set();
   let nextBackgroundAt = 0;
   let retained = new Set();
   let cachedRangeCovers = new Set();
@@ -301,11 +307,22 @@ function createScrobbleCoverQueue(root, {
   return {
     setBackground(items) {
       backgroundItems = [...items];
+      backgroundKeys.clear();
+      for (const item of items) backgroundKeys.add(item.releaseId + '-' + item.id);
       interrupt();
     },
+    addBackground(items) {
+      for (const item of items) {
+        const key = item.releaseId + '-' + item.id;
+        if (backgroundKeys.has(key)) continue;
+        backgroundKeys.add(key);
+        backgroundItems.push(item);
+      }
+      scheduleBackground();
+    },
     interrupt,
-    updateViewport(next, first, end) {
-      if (next === albums && first === firstVisible && end === endVisible) return;
+    updateViewport(next, first, end, changed=false) {
+      if (!changed && next === albums && first === firstVisible && end === endVisible) return;
       interrupt();
       albums = next;
       firstVisible = first;

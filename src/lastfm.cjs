@@ -4,7 +4,7 @@ const fs=require('node:fs');
 const {createServer}=require('node:http');
 const path=require('node:path');
 const {setTimeout:delay}=require('node:timers/promises');
-const {lastFmAlbumId,lastFmTrackUrl}=require('./lastfm-identity.cjs');
+const {lastFmAlbumId,lastFmTrackUrl,lastFmIdentity}=require('./lastfm-identity.cjs');
 
 const apiEndpoint='https://ws.audioscrobbler.com/2.0/';
 const approvalEndpoint='https://www.last.fm/api/auth/';
@@ -53,9 +53,29 @@ function sameListen(listen,anchor){
   return listen?.playedAt===anchor.playedAt&&listen.artist===anchor.artist&&listen.title===anchor.title;
 }
 
-function createLastFmAccount({directory,safeStorage,openExternal,backend,changed,prepareApprovalWindow,historyChanged,fetch=globalThis.fetch}){
+function parseLovedTracks(loved){
+  const attrs=loved?.['@attr'];
+  const totalPages=Number(attrs?.totalPages??NaN),total=Number(attrs?.total??NaN);
+  const tracks=loved?.track??(total===0?[]:null);
+  if(!Array.isArray(tracks)||!Number.isSafeInteger(totalPages)||totalPages<0||
+      !Number.isSafeInteger(total)||total<0||(!totalPages&&total)){
+    throw new Error('Last.fm returned an unexpected loved tracks page.');
+  }
+  return {totalPages,total,tracks:tracks.map(track=>{
+    const title=typeof track?.name==='string'?track.name.trim():'';
+    const artist=typeof track?.artist?.name==='string'?track.artist.name.trim():'';
+    if(!title||!artist)throw new Error('Last.fm returned an invalid loved track.');
+    const lovedAt=Number(track.date?.uts);
+    return {title,artist,lovedAt:Number.isSafeInteger(lovedAt)&&lovedAt>0?lovedAt:null,
+      trackMbid:typeof track.mbid==='string'?track.mbid:'',
+      artistMbid:typeof track.artist.mbid==='string'?track.artist.mbid:'',
+      url:lastFmIdentity({artist,title,lastfmTrackUrl:track.url}).trackUrl};
+  })};
+}
+
+function createLastFmAccount({directory,safeStorage,openExternal,backend,changed,prepareApprovalWindow,historyChanged,lovedChanged,updatePlaytime,fetch=globalThis.fetch}){
   const file=path.join(directory,'lastfm-account.bin');
-  let credentials=null,approval=null,history=null,progress=null,importController=null,operation=null,message='';
+  let credentials=null,approval=null,history=null,progress=null,importController=null,importKind=null,operation=null,message='';
   let closing=false;
   let listen=null,nowPlaying=null,submission=null,retry=null,scrobbleMessage='',sessionRejected=false;
 
@@ -87,7 +107,7 @@ function createLastFmAccount({directory,safeStorage,openExternal,backend,changed
       configured:!!credentials,account:credentials?.session?.name??null,awaitingApproval:!!approval,
       awaitingCallback:!!approval&&!approval.token,
       scrobbling:scrobblingEnabled(),scrobbleMessage,
-      importing:!!importController,progress,history,message,
+      importing:!!importController,importKind,progress,history,message,
     };
   }
 
@@ -188,9 +208,13 @@ function createLastFmAccount({directory,safeStorage,openExternal,backend,changed
               playedAt:entry.timestamp,title:entry.track,artist:entry.artist,album:entry.album??'',
               trackMbid:'',artistMbid:'',albumMbid:'',
             }]});
-            if(!controller.signal.aborted)historyChanged?.();
           }catch{
             result='Scrobbled to Last.fm. Sync history to update the local library.';
+          }
+          if(!result&&!controller.signal.aborted){
+            try{await updatePlaytime?.(account);}
+            catch{result='Scrobbled to Last.fm. Album playtime will be refreshed when the music library loads.';}
+            if(!controller.signal.aborted)historyChanged?.();
           }
         }
         if(controller.signal.aborted)return;
@@ -257,6 +281,58 @@ function createLastFmAccount({directory,safeStorage,openExternal,backend,changed
     return state();
   }
 
+  async function lovedTracks(){
+    const account=credentials?.session?.name;
+    if(!account)return [];
+    const tracks=await backend.call('lastfm.loved',{account});
+    return credentials?.session?.name===account?tracks:[];
+  }
+
+  async function importLovedTracks(account,signal){
+    const tracks=new Map();
+    let totalPages=1,total,seen=0;
+    for(let page=1;page<=totalPages;page++){
+      if(page>1)await delay(300,undefined,{signal});
+      signal.throwIfAborted();
+      const result=parseLovedTracks((await request('user.getLovedTracks',{user:account,limit:50,page},false,signal))?.lovedtracks);
+      if(page===1){totalPages=result.totalPages;total=result.total;}
+      else if(result.total!==total||result.totalPages!==totalPages){
+        throw new Error('Your Last.fm loved tracks changed during the import. Try again.');
+      }
+      seen+=result.tracks.length;
+      for(const track of result.tracks){
+        const key=JSON.stringify([track.artist,track.title].map(name=>
+          name.normalize('NFKC').replace(/\s+/g,' ').toLowerCase()));
+        if(!tracks.has(key))tracks.set(key,track);
+      }
+      progress={page,totalPages:Math.max(1,totalPages)};
+      changed(state());
+    }
+    if(seen!==total)throw new Error('Last.fm returned an incomplete loved tracks list. Try again.');
+    signal.throwIfAborted();
+    await backend.call('lastfm.saveLoved',{account,tracks:[...tracks.values()]});
+    return tracks.size;
+  }
+
+  function startLovedImport(){
+    const account=credentials?.session?.name;
+    if(!account)throw new Error('Connect a Last.fm account first.');
+    const controller=new AbortController();
+    importController=controller;
+    importKind='loved';
+    void importLovedTracks(account,controller.signal).then(count=>{
+      message=count.toLocaleString()+(count===1?' loved track':' loved tracks')+' imported into Favorites.';
+      lovedChanged?.();
+    }).catch(error=>{
+      message=controller.signal.aborted?'Import stopped. Your previous loved tracks were kept.':error.message;
+    }).finally(()=>{
+      importController=null;
+      importKind=null;
+      progress=null;
+      changed(state());
+    });
+  }
+
   async function importHistory(account,signal){
     history=await backend.call('lastfm.history',{account});
     // Freeze the upper bound so new listens don't shift earlier pages during the import.
@@ -321,14 +397,20 @@ function createLastFmAccount({directory,safeStorage,openExternal,backend,changed
     if(!account)throw new Error('Connect a Last.fm account first.');
     const controller=new AbortController();
     importController=controller;
+    importKind='history';
     void importHistory(account,controller.signal).catch(async error=>{
       message=controller.signal.aborted?'Import stopped. Saved listens are kept.':error.message;
       try{history=await backend.call('lastfm.history',{account});}catch{}
-    }).finally(()=>{
-      importController=null;
-      progress=null;
-      historyChanged?.();
-      changed(state());
+    }).finally(async()=>{
+      try{await updatePlaytime?.(account);}
+      catch{message+=' Album playtime will be refreshed when the music library loads.';}
+      finally{
+        importController=null;
+        importKind=null;
+        progress=null;
+        historyChanged?.();
+        changed(state());
+      }
     });
   }
 
@@ -452,6 +534,8 @@ function createLastFmAccount({directory,safeStorage,openExternal,backend,changed
   void flushScrobbles();
   return {
     status,
+    lovedTracks,
+    syncLoved:action(startLovedImport),
     account:()=>credentials?.session?.name??null,
     configure:action((apiKey,secret)=>{
       if(credentials?.session)throw new Error('Disconnect Last.fm before changing credentials.');

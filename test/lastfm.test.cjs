@@ -238,10 +238,14 @@ test('scrobbling counts playback, signs writes and retries saved listens after r
   const {data:directory}=fixture(t);
   const credentials={apiKey:'a'.repeat(32),secret:'b'.repeat(32),session:{name:'listener',key:'session-key'}};
   fs.writeFileSync(path.join(directory,'lastfm-account.bin'),safeStorage.encryptString(JSON.stringify(credentials)));
-  const requests=[],updates=[],localWrites=[];
+  const requests=[],updates=[],localWrites=[],playtimeUpdates=[];
   let offline=true;
   const open=()=>createLastFmAccount({
     directory,safeStorage,backend:{call:async(...args)=>{localWrites.push(args);return {};}},changed:state=>updates.push(state),
+    updatePlaytime:async account=>{
+      assert.equal(localWrites.at(-1)[0],'lastfm.append');
+      playtimeUpdates.push(account);
+    },
     fetch:async(url,options)=>{
       assert.equal(url.search,'');
       assert.equal(options.method,'POST');
@@ -280,6 +284,7 @@ test('scrobbling counts playback, signs writes and retries saved listens after r
   await new Promise(resolve=>setImmediate(resolve));
   const saved=JSON.parse(safeStorage.decryptString(fs.readFileSync(path.join(directory,'lastfm-account.bin'))));
   assert.deepEqual(saved.scrobbleQueue,[]);
+  assert.deepEqual(playtimeUpdates,['listener']);
   assert.deepEqual(localWrites.filter(([method])=>method==='lastfm.append'),[['lastfm.append',{account:'listener',listens:[{
     playedAt:Number(requests[1].timestamp),title:'Stars & Sky',artist:'A+B',album:requests[1].album??'',
     trackMbid:'',artistMbid:'',albumMbid:'',
@@ -288,4 +293,65 @@ test('scrobbling counts playback, signs writes and retries saved listens after r
   reopened.startPlayback({kind:'music',tags:{title:'Disabled',artist:'A+B'}});
   reopened.observePlayback({duration:60,position:0},1,0);
   assert.equal(requests.length,3);
+});
+
+test('Last.fm loved tracks import persists a deduplicated snapshot and keeps it when a page fails',async t=>{
+  const {createLastFmAccount}=require('../src/lastfm.cjs');
+  const f=fixture(t);
+  const {backend}=await f.open();
+  const account='listener';
+  fs.writeFileSync(path.join(f.data,'lastfm-account.bin'),safeStorage.encryptString(JSON.stringify({
+    apiKey:'a'.repeat(32),secret:'b'.repeat(32),session:{name:account,key:'c'.repeat(32)},
+  })));
+  const song=(name,artist,uts,url)=>({name,artist:{name:artist},date:{uts},url});
+  const pages=[
+    [song('One','Band','120','http://www.last.fm/music/Band/_/One')],
+    [song('ONE','Band','119'),song('Two','Another Band','118','https://outside.invalid/track')],
+  ];
+  let failed=false,refreshes=0;
+  const events=new EventEmitter(),requests=[];
+  const lastFm=createLastFmAccount({directory:f.data,safeStorage,backend,openExternal:()=>{},
+    changed:status=>{if(!status.importing)events.emit('completed',status);},
+    lovedChanged:()=>{refreshes++;},
+    fetch:async url=>{
+      const query=url.searchParams;
+      const page=Number(query.get('page'));
+      assert.equal(query.get('method'),'user.getLovedTracks');
+      assert.equal(query.get('user'),account);
+      assert.equal(query.has('sk'),false);
+      requests.push(page);
+      if(failed&&page===2)return Response.json({error:16},{status:503});
+      return Response.json({lovedtracks:{track:pages[page-1],
+        '@attr':{totalPages:String(pages.length),total:String(pages.flat().length)}}});
+    },
+  });
+  t.after(()=>lastFm.close());
+  async function importLoved(){
+    const completed=once(events,'completed',{signal:AbortSignal.timeout(3000)});
+    assert.equal((await lastFm.syncLoved()).importKind,'loved');
+    return (await completed)[0];
+  }
+  assert.deepEqual(await lastFm.lovedTracks(),[]);
+  assert.match((await importLoved()).message,/2 loved tracks imported into Favorites/);
+  assert.equal(refreshes,1);
+  const tracks=await lastFm.lovedTracks();
+  assert.deepEqual(tracks.map(({title,url,lovedAt})=>[title,url,lovedAt]),[
+    ['One','https://www.last.fm/music/Band/_/One',120],
+    ['Two','https://www.last.fm/music/Another+Band/_/Two',118],
+  ]);
+  assert.deepEqual(await backend.call('lastfm.loved',{account:'LISTENER'}),tracks);
+  assert.deepEqual(await backend.call('lastfm.loved',{account:'another-listener'}),[]);
+  assert.equal((await backend.call('lastfm.history',{account})).count,0);
+
+  failed=true;
+  pages[0]=[song('Changed','Band','130')];
+  assert.match((await importLoved()).message,/Last.fm returned an error/);
+  assert.deepEqual(await lastFm.lovedTracks(),tracks);
+  assert.equal(refreshes,1);
+  assert.deepEqual(requests,[1,2,1,2]);
+
+  failed=false;
+  pages.splice(1);
+  assert.match((await importLoved()).message,/1 loved track imported/);
+  assert.deepEqual((await lastFm.lovedTracks()).map(track=>track.title),['Changed']);
 });
