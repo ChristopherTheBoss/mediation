@@ -1,5 +1,8 @@
 # µmediatopm
 
+debotated ham
+          e
+
 mediation: meditation, media nation, medication, immediate gratification, immediation. A first Windows x64 desktop version of a music and video library. The interface and playback controls use JavaScript; the library backend uses Rust and SQLite. Playback calls libmpv directly through Koffi. No Lua scripts.
 
 Interface decisions are documented in [UI guidelines](UI_GUIDELINES.md). Outstanding work and decisions are tracked in [issues.md](issues.md).
