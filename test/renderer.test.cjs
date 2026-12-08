@@ -752,10 +752,13 @@ test('manual queue scrolling defers only requested centering until 30 seconds of
   };
   const play=index=>listeners.playback({queue:['one','two'],current:['one','two'][index],index,
     paused:false,idle:false,position:0,duration:90,volume:70});
-  const scroll=()=>panel.dispatchEvent(new window.WheelEvent('wheel',{deltaY:100}));
+  Object.defineProperties(panel,{clientHeight:{value:100},scrollHeight:{value:800}});
+  const scroll=()=>panel.querySelector('.queue-title').dispatchEvent(
+    new window.WheelEvent('wheel',{deltaY:100,bubbles:true,cancelable:true}));
   play(0);
   centered.length=0;
   scroll();expire();
+  assert.equal(panel.scrollTop,100);
   assert.deepEqual(centered,[]);
   scroll();play(1);
   assert.deepEqual([...panel.querySelectorAll('[aria-current="true"] .queue-title')].map(node=>node.textContent),['Second']);
@@ -774,7 +777,7 @@ test('left border scrollbar follows lyrics, transcription, and panel overflow in
   const get=id=>document.getElementById(id);
   const rail=get('lyrics-scrollbar'),lines=get('lyrics-lines'),rows=get('lyrics-rows'),panel=get('lyrics-panel');
   assert.equal(rail.dataset.side,'left');
-  rail.getBoundingClientRect=()=>({top:50,height:200});
+  rail.getBoundingClientRect=()=>({left:27,right:28,top:50,bottom:250,height:200});
   const size=(node,height,total)=>Object.defineProperties(node,{
     clientHeight:{value:height,configurable:true},scrollHeight:{value:total,configurable:true},
   });
@@ -782,6 +785,17 @@ test('left border scrollbar follows lyrics, transcription, and panel overflow in
   lines.dispatchEvent(new window.Event('scroll'));
   assert.equal(rail.getAttribute('aria-controls'),lines.id);
   assert.equal(rail.firstElementChild.style.height,'50px');
+  const wheel=new window.WheelEvent('wheel',{clientX:32,clientY:220,deltaY:40,bubbles:true,cancelable:true});
+  document.body.dispatchEvent(wheel);
+  assert.equal(wheel.defaultPrevented,true);
+  assert.equal(lines.scrollTop,40);
+  const line=document.createElement('span');
+  lines.append(line);
+  line.dispatchEvent(new window.WheelEvent('wheel',{deltaY:20,bubbles:true,cancelable:true}));
+  assert.equal(lines.scrollTop,60,'wheel over a lyric scrolls once despite nested panels');
+  let centered=false;
+  rail.requestCenter(()=>{centered=true;});
+  assert.equal(centered,false,'wheel over the empty track defers lyric centering');
   rail.dispatchEvent(new window.KeyboardEvent('keydown',{key:'End'}));
   assert.equal(lines.scrollTop,300);
   size(lines,0,0);
@@ -812,6 +826,20 @@ test('queue border scrollbar follows queue changes and scrolls independently',as
   await Promise.resolve();
   assert.equal(rail.firstElementChild.style.height,'50px');
   const main=document.querySelector('main'),before=main.scrollTop;
+  let frame;
+  window.requestAnimationFrame=fn=>{frame=fn;return 1;};
+  window.cancelAnimationFrame=()=>{};
+  Object.defineProperty(window.performance,'now',{value:()=>1000});
+  panel.scrollTo=({top})=>{panel.scrollTop=top;};
+  for(const target of [panel.lastElementChild,rail]){
+    const event=new window.WheelEvent('wheel',{deltaY:100,bubbles:true,cancelable:true});
+    Object.defineProperty(event,'wheelDeltaY',{value:-120});
+    target.dispatchEvent(event);
+  }
+  frame(1110);
+  assert.equal(panel.scrollTop,50,'halfway through quadratic ease-in');
+  frame(1220);
+  assert.equal(panel.scrollTop,200,'content and rail accumulate successive notches');
   rail.dispatchEvent(new window.KeyboardEvent('keydown',{key:'End'}));
   assert.equal(panel.scrollTop,600);
   assert.equal(main.scrollTop,before);
@@ -1074,21 +1102,25 @@ test('fetching lyrics previews an undoable draft and preserves edits made during
     assert.equal(id,'one');
     return new Promise(resolve=>resolveFetch=resolve);
   };
-  assert.equal(get('edit').nextElementSibling,get('fetch'));
+  assert.equal(get('fetch').nextElementSibling,get('edit'));
   get('fetch').click();
   assert.equal(get('fetch').disabled,true);
   assert.match(get('status').textContent,/Fetching lyrics/);
   resolveFetch('[00:12.34] Imported lyric');
   await flush();
   assert.equal(get('lines').querySelector('button').title,'Seek to 00:12.340');
-  assert.match(get('status').textContent,/Fetched from LRCLIB/);
+  assert.equal(get('preview-actions').hidden,true);
+  assert.equal(get('import-actions').hidden,false);
   assert.equal(saved.length,0);
+  get('import-undo').click();
+  assert.equal(get('import-actions').hidden,true);
   get('edit').click();
-  get('undo').click();
   assert.equal(get('rows').querySelector('.lyrics-text').textContent,'Original lyric');
   get('redo').click();
-  get('save').click();
+  get('done').click();
+  get('import-save').click();
   await flush();
+  assert.equal(get('import-actions').hidden,true);
   assert.deepEqual(saved,[['one',{version:1,lines:[{start:12340,text:'Imported lyric',end:null}]}]]);
 
   get('done').click();
@@ -2270,6 +2302,20 @@ test('song titles open their lyrics on right-button release and show actions on 
   get('lyrics-toggle').click();
   assert.equal(get('lyrics-track').textContent,'First');
   assert.deepEqual(f.played,[]);
+});
+
+test('Theme lowercase is optional, persists, and preserves source text',async t=>{
+  const key='mumedia.theme.lowercase';
+  const {document,window}=await albumFixture(t,[]);
+  assert.equal(document.documentElement.hasAttribute('data-lowercase'),false);
+  document.querySelector('#settings-theme #theme-lowercase').click();
+  assert.equal(document.documentElement.hasAttribute('data-lowercase'),true);
+  assert.equal(document.querySelector('.lyrics-empty').textContent,'Lyrics?');
+  const restored=await albumFixture(t,[],{localState:{[key]:window.localStorage.getItem(key)}});
+  const toggle=restored.document.querySelector('#theme-lowercase');
+  assert.equal(toggle.checked,true);
+  toggle.click();
+  assert.equal(restored.document.documentElement.hasAttribute('data-lowercase'),false);
 });
 
 test('Developer font preference switches immediately, persists and restores without replacing the library',async t=>{

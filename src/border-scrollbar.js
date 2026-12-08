@@ -1,4 +1,4 @@
-function createBorderScrollbar({id, label, side='right', targets, content, grid}) {
+function createBorderScrollbar({id, label, side='right', targets, content, grid, onManual}) {
   const rail = document.createElement('div');
   rail.id = id;
   rail.className = 'border-scrollbar';
@@ -17,11 +17,48 @@ function createBorderScrollbar({id, label, side='right', targets, content, grid}
   let feedbackTimer;
   let drag = null;
   let metrics;
+  let timer=null,pending=null;
+  function lock(){
+    if(!onManual)return;
+    onManual();
+    clearTimeout(timer);
+    timer=setTimeout(()=>{
+      if(drag)return lock();
+      timer=null;
+      const center=pending;
+      pending=null;
+      center?.();
+    },30000);
+  }
+  rail.requestCenter=center=>{
+    if(timer!==null)pending=center;
+    else center();
+  };
+  const listeners = new AbortController();
+  const motion = createWheelMotion();
+  const overflows = node => node.clientHeight > 0 && node.scrollHeight > node.clientHeight;
+  for(const target of targets){
+    target.addEventListener('wheel',event=>{
+      if(grid || event.defaultPrevented || event.ctrlKey || !event.deltaY) return;
+      // Let nested editors handle their own wheel gestures first.
+      if(event.target.closest?.('textarea,select')) return;
+      const region = overflows(target) ? target : targets.find(overflows);
+      if(region) wheel(event, region);
+      else lock();
+    },{passive:false,signal:listeners.signal});
+    target.addEventListener('pointerdown',event=>{
+      motion.cancel();
+      if(event.button===1||event.pointerType==='touch'||timer!==null)lock();
+    });
+    target.addEventListener('keydown',event=>{
+      motion.cancel();
+      if(!event.defaultPrevented&&['ArrowUp','ArrowDown','PageUp','PageDown','Home','End'].includes(event.key))lock();
+    });
+  }
 
   // Keep the native scroll position authoritative, including during virtual reflows.
   function sync() {
     // Nested panels share a rail. Prefer the last scrolled region while it is visible.
-    const overflows = node => node.clientHeight > 0 && node.scrollHeight > node.clientHeight;
     if (!drag) {
       if (active && !overflows(active)) active = null;
       scroll = active || targets.find(overflows) || targets[0];
@@ -47,6 +84,8 @@ function createBorderScrollbar({id, label, side='right', targets, content, grid}
     sync();
     const { top, offset } = metrics;
     grid?.beginScrollDrag();
+    motion.cancel();
+    lock();
     rail.setPointerCapture(event.pointerId);
     drag = {
       id: event.pointerId,
@@ -72,6 +111,7 @@ function createBorderScrollbar({id, label, side='right', targets, content, grid}
     if (!drag || drag.id !== event.pointerId) return;
     const motion = event.type === 'pointerup' ? move(event) : 0;
     drag = null;
+    lock();
     rail.removeAttribute('data-dragging');
     if (scroll.scrollTop > 0 && scroll.scrollTop < scroll.scrollHeight - scroll.clientHeight) {
       grid?.snapToRow(motion);
@@ -81,14 +121,30 @@ function createBorderScrollbar({id, label, side='right', targets, content, grid}
     rail.addEventListener(type, finish);
   }
 
-  rail.addEventListener('wheel', event => {
-    if (event.ctrlKey || !event.deltaY) return;
+  function wheel(event, region = scroll) {
+    if (event.defaultPrevented || event.ctrlKey || !event.deltaY) return;
+    lock();
     grid?.scrollByRow(event);
     if (event.defaultPrevented) return;
     event.preventDefault();
-    const unit = [1, 16, scroll.clientHeight][event.deltaMode];
-    scroll.scrollTop += event.deltaY * unit;
-  }, { passive: false });
+    const unit = [1, 16, region.clientHeight][event.deltaMode];
+    const distance = event.deltaY * unit;
+    if (!grid && wheelNotches(event)) {
+      motion.move(region, distance);
+    } else {
+      motion.cancel();
+      region.scrollTop += distance;
+    }
+  }
+  rail.addEventListener('wheel',wheel,{passive:false});
+  // The transparent track passes clicks through to the window resize handles.
+  // Route wheel gestures across the whole track, including its inward hit area.
+  document.addEventListener('wheel',event=>{
+    if(rail.contains(event.target)||!rail.hasAttribute('data-scrollable')||document.querySelector('dialog[open]'))return;
+    const box=rail.getBoundingClientRect();
+    const x=side==='left'?event.clientX-box.left:box.right-event.clientX;
+    if(x>=0&&x<=12&&event.clientY>=box.top&&event.clientY<box.bottom)wheel(event);
+  },{capture:true,passive:false,signal:listeners.signal});
   rail.addEventListener('keydown', event => {
     const page = scroll.clientHeight;
     const next = {
@@ -97,6 +153,8 @@ function createBorderScrollbar({id, label, side='right', targets, content, grid}
       Home: 0, End: scroll.scrollHeight - page,
     }[event.key];
     if (!Number.isFinite(next)) return;
+    motion.cancel();
+    lock();
     event.preventDefault();
     grid?.beginScrollDrag();
     scroll.scrollTop = next;
@@ -104,11 +162,11 @@ function createBorderScrollbar({id, label, side='right', targets, content, grid}
 
   const observer = window.ResizeObserver && new ResizeObserver(sync);
   const changes = new MutationObserver(sync);
-  const listeners = new AbortController();
   for (const target of targets) {
     target.classList.add('border-scroll-source');
     observer?.observe(target);
     target.addEventListener('scroll', () => {
+      if(timer!==null)lock();
       active = target;
       sync();
       rail.classList.add('scrolling');
@@ -125,6 +183,8 @@ function createBorderScrollbar({id, label, side='right', targets, content, grid}
   sync();
   window.addEventListener('pagehide', () => {
     listeners.abort();
+    motion.cancel();
+    clearTimeout(timer);
     clearTimeout(feedbackTimer);
     observer?.disconnect();
     changes.disconnect();

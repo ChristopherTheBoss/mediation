@@ -138,3 +138,19 @@ Open design question — should authors also be able to pin a stop to a physical
 Give the logo a practical reason to occupy space in the sidebar. Explore subtle changes to its ink or glow that communicate playback engine readiness or a need for attention. Consider how this reads in both signature colors and on the collapsed 愛 mark. Keep the explicit libmpv status in Developer settings.
 
 Tags: `#consideration`, `#ui`.
+
+### Show time remaining on temporary notifications
+
+Give temporary notifications consistent sizing. Start with a complete border and gradually untrace it around the perimeter. The fraction of the border still drawn should match the fraction of time remaining before the notification disappears. If dismissal pauses or resets, keep the border in sync.
+
+Tags: `#ui`.
+
+### Make scrolling consistent across panels
+
+The library scrolls well, but other panels still feel wrong. Compare wheel routing, easing, and repeated input over content and rails, starting with lyrics and the queue.
+
+Consider passing an explicit reference element to the scrollbar constructor for positioning and sizing the rail, independently of which nested element scrolls.
+
+Check how the library briefly suppresses hover interactions after scrolling. Share that behavior where appropriate so items passing under a stationary pointer don't trigger hover effects. Keep this delay independent of the 30-second manual scroll lock.
+
+Tags: `#ui`.

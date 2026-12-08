@@ -79,6 +79,18 @@ function applyInterfaceFont(font){
   interfaceFont=font;document.documentElement.dataset.interfaceFont=font;$('theme-interface-font').value=font;
 }
 applyInterfaceFont(interfaceFont);
+const lowercaseToggle=$('theme-lowercase'),lowercaseKey='mumedia.theme.lowercase';
+function applyLowercase(enabled){
+  lowercaseToggle.checked=enabled;
+  document.documentElement.toggleAttribute('data-lowercase',enabled);
+}
+try{applyLowercase(localStorage.getItem(lowercaseKey)==='true');}catch{applyLowercase(false);}
+lowercaseToggle.onchange=()=>run(async()=>{
+  const enabled=lowercaseToggle.checked;
+  try{localStorage.setItem(lowercaseKey,String(enabled));}
+  catch(error){applyLowercase(!enabled);throw error;}
+  applyLowercase(enabled);
+});
 $('theme-interface-font').onchange=()=>run(async()=>{
   const select=$('theme-interface-font'),font=select.value;
   try{
@@ -112,6 +124,7 @@ const automaticLyricsFragment='#lyrics#transcribe#automatic';
 const isLyricsFragment=hash=>hash==='#lyrics'||hash===manualLyricsFragment||hash===automaticLyricsFragment;
 let lyricsPitchTrack=null;
 const lyricsPanel=createLyricsPanel({
+  requestCenter:callback=>lyricsRail.requestCenter(callback),
   read:id=>api.readLyrics(id),
   fetchLyrics:id=>api.fetchLyrics(id),
   save:(id,text)=>api.saveLyrics(id,text),
@@ -280,8 +293,8 @@ const albumGrid=createAlbumGrid({
 });
 createBorderScrollbar({id:'library-scrollbar',label:'Library',targets:[libraryScroll],
   content:libraryScroll.querySelector('.library'),grid:albumGrid});
-createBorderScrollbar({id:'queue-scrollbar',label:'Queue',targets:[$('queue-panel')]});
-createBorderScrollbar({id:'lyrics-scrollbar',label:'Lyrics',side:'left',
+const queueRail=createBorderScrollbar({id:'queue-scrollbar',label:'Queue',targets:[$('queue-panel')],onManual:()=>{}});
+const lyricsRail=createBorderScrollbar({id:'lyrics-scrollbar',label:'Lyrics',side:'left',onManual:lyricsPanel.cancelLyricScroll,
   targets:[$('lyrics-lines'),$('lyrics-rows'),$('lyrics-panel')]});
 const gridReflow=createGridReflow({grid:$('grid'),scroll:libraryScroll,
   isEnabled:()=>view!=='music'});
@@ -1484,37 +1497,8 @@ function render({scrollTop=libraryScroll.scrollTop}={}){
   // syncAlbumAnchor(true); // Centered artwork experiment.
   renderQueue();
 }
-// Manual browsing defers centering requests. Expiry by itself never moves the queue.
-let queueScrollTimer=null,queueCenterPending=false;
-function renewQueueScrollLock(){
-  clearTimeout(queueScrollTimer);
-  queueScrollTimer=setTimeout(()=>{
-    if($('queue-scrollbar').hasAttribute('data-dragging'))return renewQueueScrollLock();
-    queueScrollTimer=null;
-    if(queueCenterPending)centerQueueItem();
-  },30000);
-}
-for(const surface of [$('queue-panel'),$('queue-scrollbar')]){
-  surface.addEventListener('wheel',event=>{
-    if(event.deltaY&&!event.ctrlKey)renewQueueScrollLock();
-  },{passive:true});
-  surface.addEventListener('keydown',event=>{
-    if(['ArrowUp','ArrowDown','PageUp','PageDown','Home','End'].includes(event.key))renewQueueScrollLock();
-  });
-}
-$('queue-scrollbar').addEventListener('pointerdown',renewQueueScrollLock);
-$('queue-scrollbar').addEventListener('lostpointercapture',renewQueueScrollLock);
-$('queue-panel').addEventListener('pointerdown',event=>{
-  if(event.button===1||event.pointerType==='touch'||queueScrollTimer!==null)renewQueueScrollLock();
-});
-$('queue-panel').addEventListener('scroll',()=>{
-  if(queueScrollTimer!==null)renewQueueScrollLock();
-},{passive:true});
-window.addEventListener('pagehide',()=>clearTimeout(queueScrollTimer),{once:true});
-
-function centerQueueItem(){
-  queueCenterPending=queueScrollTimer!==null;
-  if(queueCenterPending)return;
+function centerQueueItem(){queueRail.requestCenter(centerCurrentQueueItem);}
+function centerCurrentQueueItem(){
   const panel=$('queue-panel');
   if(panel.hidden)return;
   panel.querySelector('.queue-item[aria-current="true"]')?.scrollIntoView?.({
@@ -1829,7 +1813,7 @@ $('lyrics-toggle').oncontextmenu=event=>{
   if(nowPanel.hasAttribute('inert'))setNowPanel(true);
   showMediaMenu($('lyrics-toggle'),event.clientX,event.clientY,['lyrics-edit','lyrics-fetch'].map(id=>{
     const button=$(id);
-    return {label:button.textContent,disabled:$('lyrics-preview-actions').hidden||button.disabled,run:()=>button.click()};
+    return {label:button.textContent+' lyrics',disabled:!lyricsPanel.canPreview||button.disabled,run:()=>button.click()};
   }));
 };
 const releasePlaybackSpace=bindPlaybackSpace(document,()=>$('play').click());

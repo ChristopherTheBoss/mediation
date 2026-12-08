@@ -287,6 +287,10 @@
       <label class="settings-toggle" for="theme-interface-font"><span>Interface font<small>SF Pro and Helvetica use locally installed fonts. Inter is bundled with the app.</small></span>
         <select id="theme-interface-font"><option value="inter">Inter</option><option value="sf-pro">SF Pro</option><option value="helvetica">Helvetica</option></select>
       </label>
+      <label class="settings-toggle">
+        <input type="checkbox" id="theme-lowercase">
+        <span>Lowercase text<small>Preserve original capitalization in media titles and editable fields.</small></span>
+      </label>
       <section class="theme-signature" aria-labelledby="theme-signature-title">
         <h4 id="theme-signature-title">Current signature</h4>
         <div class="theme-signature-row">
@@ -410,9 +414,22 @@
       </div>
       <div class="lyrics-viewport">
         <div id="lyrics-lines"></div>
+        <div id="lyrics-preview-actions" hidden>
+          <p class="lyrics-empty" id="lyrics-prompt">Lyrics?</p>
+          <div class="lyrics-actions">
+            <button id="lyrics-fetch" class="settings-secondary" type="button" aria-label="Fetch lyrics" title="Fetch lyrics from LRCLIB"><span id="lyrics-globe" aria-hidden="true">🌍</span> Fetch</button>
+            <!-- Google Material Icons: edit_note, save and undo (Apache 2.0, licenses/material-symbols-LICENSE.txt) -->
+            <button id="lyrics-edit" class="settings-secondary" type="button" title="Edit lyrics">
+              <svg width="24" height="24" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
+                <path d="M3 10h11v2H3zm0-4h11v2H3zm0 8h7v2H3zm13.01-1.13 1.41 1.41L11.71 20H10v-1.71zm2.85.03-1.41-1.41 1.06-1.06a1 1 0 0 1 1.41 0l.01.01a1 1 0 0 1 0 1.41z"/>
+              </svg> Edit
+            </button>
+          </div>
+        </div>
         <div class="edge-fades lyrics-edge-fades" aria-hidden="true"></div>
       </div>
       <div id="lyrics-editor" hidden>
+        <label><input type="checkbox" id="lyrics-lyricless"> Instrumental or otherwise lyricless</label>
         <div class="lyrics-actions lyrics-tabs" role="tablist" aria-label="Transcription mode">
           <button id="lyrics-manual-tab" class="settings-secondary" type="button" role="tab" aria-controls="lyrics-manual" aria-selected="true">Manual</button>
           <button id="lyrics-automatic-tab" class="settings-secondary" type="button" role="tab" aria-controls="lyrics-automatic" aria-selected="false" tabindex="-1">Automatic</button>
@@ -448,9 +465,17 @@
         </div>
       </div>
       <p id="lyrics-status" role="status"></p>
-      <div id="lyrics-preview-actions" class="lyrics-actions" hidden>
-        <button id="lyrics-edit" class="settings-secondary" type="button">Transcribe lyrics</button>
-        <button id="lyrics-fetch" class="settings-secondary" type="button">Fetch lyrics</button>
+      <div id="lyrics-import-actions" hidden>
+        <button id="lyrics-import-save" class="primary" aria-label="Save" title="Save lyrics">
+          <svg width="22" height="22" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
+            <path d="M17 3H5a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2V7zm-5 16a3 3 0 1 1 0-6 3 3 0 0 1 0 6zm3-10H5V5h10z"/>
+          </svg> Save
+        </button>
+        <button id="lyrics-import-undo" class="settings-secondary">
+          <svg width="22" height="22" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
+            <path d="M12.5 8c-2.65 0-5.05.99-6.9 2.6L2 7v9h9l-3.62-3.62A7.96 7.96 0 0 1 12.5 10.5c3.54 0 6.55 2.31 7.6 5.5l2.37-.78C21.08 11.03 17.15 8 12.5 8z"/>
+          </svg> Undo
+        </button>
       </div>
     </aside>
     <div id="now-panel-art"></div>

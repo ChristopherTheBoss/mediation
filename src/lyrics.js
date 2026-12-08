@@ -69,8 +69,17 @@ function persistLyricsHistory(id,entry){
   }catch{entry.historyError='Lyrics history could not be saved on this device.';}
 }
 
-function createLyricsPanel({read,fetchLyrics,save,seek,scrub,setLoop,setRate,togglePlayback,loadWaveform,contextChanged}){
+function createLyricsPanel({read,fetchLyrics,save,seek,scrub,setLoop,setRate,togglePlayback,loadWaveform,contextChanged,requestCenter}){
   const get=id=>document.getElementById('lyrics-'+id);
+  const lyriclessKey=id=>'mumedia.lyricless.'+id;
+  get('lyricless').onchange=()=>{
+    if(!track)return;
+    const key=lyriclessKey(track.id);
+    if(get('lyricless').checked)localStorage.setItem(key,'1');
+    else localStorage.removeItem(key);
+    showDocument();
+  };
+  get('globe').textContent=['🌍','🌎','🌏'][Math.floor(Math.random()*3)];
   const panel=get('panel'),editor=get('rows'),list=get('lines'),timestamp=get('time');
   let inline=false;
   const play=get('play'),loop=get('loop'),rate=get('rate');
@@ -187,15 +196,26 @@ function createLyricsPanel({read,fetchLyrics,save,seek,scrub,setLoop,setRate,tog
     active=current;
     if(active){
       active.node.setAttribute('aria-current','true');
-      centerLyric(active.node);
+      requestCenter(()=>{
+        if(active&&!panel.hidden&&!list.hidden)centerLyric(active.node);
+      });
     }
   }
 
   function showStatus(){
+    const hasLyrics=!!draft?.lines?.some(line=>line.text.trim());
+    get('lyricless').disabled=!draft?.loaded||hasLyrics;
+    if(hasLyrics&&get('lyricless').checked){
+      get('lyricless').checked=false;
+      localStorage.removeItem(lyriclessKey(track.id));
+    }
     const tooLong=draft?.text.length>maxLyricsLength;
     get('fetch').disabled=!draft?.loaded||draft.fetching||draft.saving;
     get('save').disabled=!draft?.loaded||draft.saving||draft.text===draft.saved||tooLong;
     get('undo').disabled=!draft?.undo?.length;
+    get('import-actions').hidden=editing||get('lyricless').checked||!draft?.loaded||draft.importText!==draft.text||draft.text===draft.saved;
+    get('import-save').disabled=get('save').disabled;
+    get('import-undo').disabled=get('undo').disabled||!!draft?.saving;
     get('redo').disabled=!draft?.redo?.length;
     const message=draft?.error||(draft?.fetching?'Fetching lyrics from LRCLIB…':draft?.saving?'Saving lyrics…':
       tooLong?'These lyrics exceed the storage limit.':draft?.message||(editing&&draft?.loaded&&draft.text!==draft.saved?'Unsaved changes':''));
@@ -217,7 +237,12 @@ function createLyricsPanel({read,fetchLyrics,save,seek,scrub,setLoop,setRate,tog
     get('playback').hidden=inline||!track;
     get('close').hidden=inline;
     get('editor').hidden=!transcribing;
-    get('preview-actions').hidden=!draft?.loaded||transcribing;
+    const lyricless=!!track&&!draft?.lines?.some(line=>line.text.trim())&&localStorage.getItem(lyriclessKey(track.id))==='1';
+    get('lyricless').checked=lyricless;
+    get('prompt').textContent=lyricless?'Lyricless':'Lyrics?';
+    get('fetch').hidden=lyricless;
+    const absent=draft?.loaded&&(lyricless||!draft.lines.some(line=>line.text.trim()||line.start!==null||line.end!==null));
+    get('preview-actions').hidden=!absent||transcribing;
     list.hidden=!!transcribing;
     for(const name of tabs){
       const selectedTab=name===tab;
@@ -235,11 +260,11 @@ function createLyricsPanel({read,fetchLyrics,save,seek,scrub,setLoop,setRate,tog
     rows=[];
     active=null;
     list.replaceChildren();
-    if(!transcribing&&track){
-      if(!draft?.loaded||!draft.lines.some(line=>line.text.trim()||line.start!==null||line.end!==null)){
+    if(!transcribing&&track&&!absent){
+      if(!draft?.loaded){
         const empty=document.createElement('p');
         empty.className='lyrics-empty';
-        empty.textContent=draft?.loaded?'No lyrics yet.':draft?.error?'Reopen Lyrics to retry.':'Loading lyrics…';
+        empty.textContent=draft?.error?'Reopen Lyrics to retry.':'Loading lyrics…';
         list.append(empty);
       }else{
         rows=draft.lines.map(({start,text,end})=>{
@@ -357,7 +382,7 @@ function createLyricsPanel({read,fetchLyrics,save,seek,scrub,setLoop,setRate,tog
   }
 
   function stepHistory(redo=false){
-    if(!editing||!draft?.loaded)return;
+    if(!draft?.loaded||(!editing&&get('import-actions').hidden))return;
     const from=redo?draft.redo:draft.undo,to=redo?draft.undo:draft.redo;
     const snapshot=from.pop();
     if(!snapshot)return;
@@ -677,7 +702,8 @@ function createLyricsPanel({read,fetchLyrics,save,seek,scrub,setLoop,setRate,tog
       entry.lines=lines;
       entry.selected=0;
       recordInput(previousLine);
-      entry.message=text===entry.saved?'Fetched from LRCLIB.':'Fetched from LRCLIB. Review and save in Transcribe lyrics.';
+      entry.importText=text;
+      entry.message=text===entry.saved?'Fetched from LRCLIB.':'';
       showDocument();
     }catch(error){entry.error=error.message;}
     finally{
@@ -701,6 +727,11 @@ function createLyricsPanel({read,fetchLyrics,save,seek,scrub,setLoop,setRate,tog
   get('add').onclick=()=>editLines(draft.selected+1,0,[lyricLine()],draft.selected+1);
   get('remove').onclick=()=>editLines(draft.selected,1,[],draft.selected);
   get('undo').onclick=()=>stepHistory();
+  get('import-save').onclick=()=>get('save').click();
+  get('import-undo').onclick=()=>{
+    stepHistory();
+    showDocument();
+  };
   get('redo').onclick=()=>stepHistory(true);
   get('editor').addEventListener('keydown',event=>{
     if(tab!=='manual'||event.defaultPrevented||event.isComposing||event.altKey||!(event.ctrlKey||event.metaKey))return;
@@ -735,8 +766,10 @@ function createLyricsPanel({read,fetchLyrics,save,seek,scrub,setLoop,setRate,tog
 
   return {
     setOpen,
+    cancelLyricScroll,
     followPlayback,
     get expanded(){return !panel.hidden&&!inline;},
+    get canPreview(){return !!draft?.loaded&&!editing;},
     cancelLoopEdit,
     cancelScrub:waveform.cancelScrub,
     openSong(item){

@@ -1,3 +1,46 @@
+// Shared by the library and the border scrollbars.
+function wheelNotches(event) {
+  const count = Math.abs(event.wheelDeltaY) / 120;
+  return Number.isInteger(count) ? count : 0;
+}
+
+function createWheelMotion() {
+  let wheelTarget = null, region = null;
+  let wheelFrame = null;
+  function resetWheelTarget() {
+    if (wheelFrame !== null) cancelAnimationFrame(wheelFrame);
+    wheelFrame = wheelTarget = null;
+  }
+
+  function move(scroll, distance) {
+    if (scroll !== region) resetWheelTarget();
+    region = scroll;
+    const direction = Math.sign(distance);
+    const current = scroll.scrollTop;
+    // Accumulate successive notches. A reversal starts at the visible position.
+    const start = wheelTarget !== null && direction === Math.sign(wheelTarget - current) ? wheelTarget : current;
+    const top = Math.max(0, Math.min(scroll.scrollHeight - scroll.clientHeight,
+      start + distance));
+    const reduced = window.matchMedia?.('(prefers-reduced-motion: reduce)').matches;
+    resetWheelTarget();
+    if (top === current || reduced) {
+      scroll.scrollTo({ top, behavior: 'instant' });
+      return;
+    }
+    wheelTarget = top;
+    const started = performance.now();
+    function step(now) {
+      const t = Math.max(0, Math.min(1, (now - started) / 220));
+      scroll.scrollTo({ top: current + (top - current) * t * t, behavior: 'instant' });
+      if (t < 1) wheelFrame = requestAnimationFrame(step);
+      else wheelFrame = wheelTarget = null;
+    }
+    wheelFrame = requestAnimationFrame(step);
+  }
+
+  return { move, cancel: resetWheelTarget };
+}
+
 // TanStack calculates the vertical window. Each mounted row shares the window's columns.
 function createAlbumGrid({ grid, scroll, subscribe, createTile, rangeChanged, viewportChanged, tilesChanged }) {
   const { Virtualizer, elementScroll, observeElementOffset } = TanStackVirtual;
@@ -8,7 +51,7 @@ function createAlbumGrid({ grid, scroll, subscribe, createTile, rangeChanged, vi
   let albums = [], layout = null, active = false, updating = false;
   let firstMounted = -1, lastMounted = -1, mountedColumns = 0, pendingFocus = null;
   let reportRect, reportOffset;
-  let wheelTarget = null, directScroll = null;
+  let directScroll = null;
   const virtualizer = new Virtualizer({
     enabled: false,
     count: 0,
@@ -176,11 +219,8 @@ function createAlbumGrid({ grid, scroll, subscribe, createTile, rangeChanged, vi
   observer?.observe(scroll);
   if (!observer) window.addEventListener('resize', resize);
 
-  let wheelFrame = null;
-  function resetWheelTarget() {
-    if (wheelFrame !== null) cancelAnimationFrame(wheelFrame);
-    wheelFrame = wheelTarget = null;
-  }
+  const wheelMotion = createWheelMotion();
+  const resetWheelTarget = wheelMotion.cancel;
 
   function onKeyDown() {
     resetWheelTarget();
@@ -191,32 +231,10 @@ function createAlbumGrid({ grid, scroll, subscribe, createTile, rangeChanged, vi
     directScroll = null;
     if (!layout || !event.cancelable || event.defaultPrevented || event.ctrlKey || event.shiftKey ||
         event.altKey || event.metaKey || event.deltaX || !event.deltaY) return resetWheelTarget();
-    // Chromium reports a conventional mouse-wheel detent in units of 120.
-    // Leave continuous pixel deltas from precision trackpads to the browser.
-    const detents = Math.abs(event.wheelDeltaY) / 120;
-    if (!Number.isInteger(detents) || detents < 1) return resetWheelTarget();
+    const detents = wheelNotches(event);
+    if (!detents) return resetWheelTarget();
     event.preventDefault();
-    const direction = Math.sign(event.deltaY);
-    const current = scroll.scrollTop;
-    // Accumulate successive notches. A reversal starts at the visible position.
-    const start = wheelTarget !== null && direction === Math.sign(wheelTarget - current) ? wheelTarget : current;
-    const top = Math.max(0, Math.min(scroll.scrollHeight - scroll.clientHeight,
-      start + direction * detents * (layout.rowHeight + layout.gap)));
-    const reduced = window.matchMedia?.('(prefers-reduced-motion: reduce)').matches;
-    resetWheelTarget();
-    if (top === current || reduced) {
-      scroll.scrollTo({ top, behavior: 'instant' });
-      return;
-    }
-    wheelTarget = top;
-    const started = performance.now();
-    function step(now) {
-      const t = Math.max(0, Math.min(1, (now - started) / 220));
-      scroll.scrollTo({ top: current + (top - current) * t * t, behavior: 'instant' });
-      if (t < 1) wheelFrame = requestAnimationFrame(step);
-      else wheelFrame = wheelTarget = null;
-    }
-    wheelFrame = requestAnimationFrame(step);
+    wheelMotion.move(scroll, Math.sign(event.deltaY) * detents * (layout.rowHeight + layout.gap));
   }
 
   function snapToRow(netMotion = directScroll?.releaseMotion ?? directScroll?.sample(scroll.scrollTop) ?? 0) {

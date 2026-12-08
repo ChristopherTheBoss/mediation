@@ -93,6 +93,21 @@ dialog::backdrop {
     font-family: Helvetica, Arial, sans-serif;
 }
 
+:root[data-lowercase] {
+    --label-case: lowercase;
+    text-transform: lowercase;
+
+    button, select, option, input::placeholder, textarea::placeholder {
+        text-transform: lowercase;
+    }
+
+    input, textarea, [contenteditable],
+    .card h3, .album-title, .track-title, .queue-title, .playlist-track-title,
+    #now-title, #album-anchor-title, #lyrics-track {
+        text-transform: none;
+    }
+}
+
 #theme-interface-font {
     margin-left: auto;
     flex-shrink: 0;
@@ -341,12 +356,28 @@ button.primary {
 
 .window-surface > .sidebar {
     width: var(--sidebar-rail);
+    display: grid;
+    grid-template: minmax(98px, 1fr) minmax(0, auto) minmax(0, 1fr) / minmax(0, 1fr);
+    padding-block: 0;
     padding-inline: 0 1px;
     border-right: 0;
     box-shadow: inset -1px 0 var(--line);
     overflow: clip;
     z-index: 6;
     transition: width 200ms ease-out;
+
+    > nav {
+        grid-row: 2;
+        /* Leave room for the active category to bridge the sidebar border. */
+        margin-right: -1px;
+        padding-right: 1px;
+        overflow: hidden auto;
+        scrollbar-width: none;
+    }
+
+    .nav:last-child {
+        margin-bottom: 0;
+    }
 
     .nav {
         padding-inline: 16px;
@@ -362,6 +393,8 @@ button.primary {
     }
 
     .brand.signature-frame {
+        grid-row: 1;
+        margin-top: 42px;
         width: 100%;
     }
 
@@ -1099,7 +1132,7 @@ h2 {
     color: var(--muted);
     font-size: 11px;
     font-weight: 500;
-    text-transform: uppercase;
+    text-transform: var(--label-case, uppercase);
     letter-spacing: 1px;
 }
 
@@ -2090,6 +2123,7 @@ span.queue-number {
 }
 
 #lyrics-panel {
+    position: relative;
     grid-area: 1 / 1;
     min-width: 0;
     min-height: 0;
@@ -2102,12 +2136,51 @@ span.queue-number {
     color: var(--text);
 }
 
+#lyrics-panel:has(#lyrics-import-actions:not([hidden])) {
+    padding-bottom: 64px;
+}
+
+#lyrics-globe {
+    font-size: 24px;
+    line-height: 1;
+}
+
+:is(#lyrics-preview-actions, #lyrics-import-actions) button:not([hidden]) {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    gap: 6px;
+}
+
+#lyrics-import-save {
+    background: oklch(from var(--accent) l c 250);
+    color: #182336;
+}
+
+#lyrics-import-actions:not([hidden]) {
+    position: absolute;
+    inset: auto 0 14px;
+    display: flex;
+    justify-content: center;
+    gap: 8px;
+    z-index: 1;
+}
+
 #lyrics-panel .section-label,
 #lyrics-panel p {
     margin: 0;
 }
 
-#lyrics-preview-actions,
+#lyrics-preview-actions {
+    place-self: center;
+    text-align: center;
+
+    .lyrics-actions {
+        justify-content: center;
+        margin-top: 12px;
+    }
+}
+
 #lyrics-panel .section-label:has(#lyrics-close[hidden]),
 .lyrics-viewport:has(#lyrics-lines[hidden]) {
     display: none;
@@ -3578,7 +3651,8 @@ main:has(.album-group.expanded) #sort {
 }
 
 .album-group.current-album .album-open {
-    transform: scale(1.125);
+    /*transform: scale(1.125);*/
+    filter: invert(75%) saturate(50%) hue-rotate(180deg);
 }
 
 .ghost-album {
@@ -3707,7 +3781,7 @@ main:has(.album-group.expanded) #sort {
 .album-anchor-art { display:grid; place-items:center; width:100%; height:100%; overflow:hidden; border-radius:11px; font-size:72px; background:radial-gradient(circle at 75% 20%,#8fa87c44,transparent 70%),#29352a; }
 .album-anchor-caption { position:absolute; top:calc(100% + 15px); left:-12px; right:-12px; display:grid; gap:5px; text-align:center; padding:10px 12px 14px; border-radius:10px; background:var(--bg); box-shadow:0 8px 25px #0005; }
 .album-anchor-caption strong, #album-anchor-artist { overflow:hidden; white-space:nowrap; text-overflow:ellipsis; }
-.album-anchor-label { font-size:9px; letter-spacing:2px; text-transform:uppercase; color:var(--accent); }
+.album-anchor-label { font-size:9px; letter-spacing:2px; text-transform:var(--label-case, uppercase); color:var(--accent); }
 #album-anchor-title { font-size:17px; font-weight:500; }
 #album-anchor-artist { font-size:12px; color:var(--muted); }
 */
