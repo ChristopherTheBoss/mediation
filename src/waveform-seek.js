@@ -2,11 +2,62 @@ function waveformSourceKey(item){
   return item?.kind==='music'?JSON.stringify([item.id,item.path,item.bytes,item.modified]):null;
 }
 
+function bindWaveformWarp(seek){
+  const map=seek.ownerDocument.querySelector('#waveform-warp feDisplacementMap');
+  if(!map?.scale)return ()=>{};
+  const animation=map.querySelector('animate');
+  // SVG displacement looks up a source pixel for each output pixel. Place each
+  // stop at the compressed height and encode the offset back to its source.
+  const stops=[];
+  for(let i=-16;i<=16;i++){
+    const source=i/16;
+    const cubic=source**3;
+    const offset=(1+source-.25*cubic)/2;
+    const green=Math.round(255*(1+cubic)/2);
+    stops.push('<stop offset="'+offset+'" stop-color="rgb(128,'+green+',0)"/>');
+  }
+  const field='<svg xmlns="http://www.w3.org/2000/svg" width="1" height="256" viewBox="0 0 1 256" preserveAspectRatio="none">'+
+    '<linearGradient id="offset" x2="0" y2="1">'+stops.join('')+'</linearGradient>'+
+    '<rect width="1" height="256" fill="url(#offset)"/></svg>';
+  map.parentNode.querySelector('feImage').setAttribute('href','data:image/svg+xml,'+encodeURIComponent(field));
+  const rest=map.scale.baseVal;
+  const reduced=seek.ownerDocument.defaultView.matchMedia('(prefers-reduced-motion: reduce)');
+  let hovered=seek.matches(':hover');
+  function sync(instant){
+    const target=hovered?0:rest;
+    const current=map.scale.animVal;
+    map.scale.baseVal=target;
+    if(instant||reduced.matches||current===target){
+      animation.endElement();
+      return;
+    }
+    animation.setAttribute('from',current);
+    animation.setAttribute('to',target);
+    animation.setAttribute('dur',250*Math.abs(current-target)/rest+'ms');
+    animation.beginElement();
+  }
+  const hover=event=>{hovered=event.type==='mouseenter';sync(false);},preference=()=>sync(true);
+  // Sample the current strength only when hover changes. SVG animates the frames.
+  seek.addEventListener('mouseenter',hover);seek.addEventListener('mouseleave',hover);
+  reduced.addEventListener('change',preference);
+  map.scale.baseVal=hovered?0:rest;
+  return ()=>{
+    seek.removeEventListener('mouseenter',hover);seek.removeEventListener('mouseleave',hover);
+    reduced.removeEventListener('change',preference);
+    animation.endElement();map.scale.baseVal=rest;
+  };
+}
+
 // SVG geometry is static; media-seek's live position clips the played copy.
 function createWaveformSeek({seek,load}){
   const namespace='http://www.w3.org/2000/svg',cache=new Map();
+  const releaseWarp=bindWaveformWarp(seek);
   let key=null,generation=0,destroyed=false,parts=[];
-  function clear(){for(const part of parts)part.remove();parts=[];}
+  function clear(){
+    for(const part of parts)part.remove();
+    parts=[];
+    seek.style.removeProperty('--waveform-mask');
+  }
   function parse(source){
     const document=new DOMParser().parseFromString(source,'image/svg+xml'),root=document.documentElement;
     const viewBox=root.getAttribute('viewBox');
@@ -51,14 +102,25 @@ function createWaveformSeek({seek,load}){
       if(!result){seek.dataset.waveformState='unavailable';return;}
       const {svg}=result;
       const track=seek.ownerDocument.createElement('seek-track'),progress=seek.ownerDocument.createElement('seek-progress');
-      track.className=progress.className='waveform';track.append(svg);progress.append(svg.cloneNode(true));
+      // Both layers use the same full-track silhouette. Playback clips the painted progress layer.
+      const mask=encodeURIComponent(new XMLSerializer().serializeToString(svg));
+      seek.style.setProperty('--waveform-mask','url("data:image/svg+xml,'+mask+'")');
+      track.className=progress.className='waveform';
+      // Blur this layer after its child is masked, independently of the track background.
+      const shape=seek.ownerDocument.createElement('span');
+      shape.className='waveform-shape';
+      const warp=seek.ownerDocument.createElement('span');
+      warp.className='waveform-warp';
+      shape.append(warp);
+      track.append(shape);
+      progress.append(shape.cloneNode(true));
       parts=[track,progress];seek.append(...parts);seek.dataset.waveformState='ready';
     }catch(error){
       if(destroyed||token!==generation)return;
       seek.dataset.waveformState='unavailable';console.warn('Waveform unavailable:',error);
     }
   }
-  return {update,getWaveform,destroy(){destroyed=true;++generation;clear();cache.clear();delete seek.dataset.waveformState;}};
+  return {update,getWaveform,destroy(){destroyed=true;++generation;releaseWarp();clear();cache.clear();delete seek.dataset.waveformState;}};
 }
 
 let scrubToken=0;

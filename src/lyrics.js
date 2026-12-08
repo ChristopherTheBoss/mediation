@@ -72,6 +72,7 @@ function persistLyricsHistory(id,entry){
 function createLyricsPanel({read,fetchLyrics,save,seek,scrub,setLoop,setRate,togglePlayback,loadWaveform,contextChanged}){
   const get=id=>document.getElementById('lyrics-'+id);
   const panel=get('panel'),editor=get('rows'),list=get('lines'),timestamp=get('time');
+  let inline=false;
   const play=get('play'),loop=get('loop'),rate=get('rate');
   const tabs=['manual','automatic'];
   const waveform=createLyricsWaveform({
@@ -126,6 +127,34 @@ function createLyricsPanel({read,fetchLyrics,save,seek,scrub,setLoop,setRate,tog
     loopEdit={range,timer};
   }
 
+  const lyricScrollDuration=500;
+  let scrollFrame=null,expectedScroll=0;
+  function cancelLyricScroll(){
+    if(scrollFrame!==null)cancelAnimationFrame(scrollFrame);
+    scrollFrame=null;
+  }
+  for(const event of ['wheel','pointerdown','keydown'])list.addEventListener(event,cancelLyricScroll);
+  function centerLyric(node){
+    cancelLyricScroll();
+    if(list.scrollHeight<=list.clientHeight)return;
+    const start=list.scrollTop;
+    const line=node.getBoundingClientRect();
+    const center=line.top+line.height/2-list.getBoundingClientRect().top;
+    const target=Math.max(0,Math.min(list.scrollHeight-list.clientHeight,start+center-list.clientHeight/2));
+    if(window.matchMedia?.('(prefers-reduced-motion: reduce)').matches){list.scrollTop=target;return;}
+    const began=performance.now();
+    expectedScroll=start;
+    function step(now){
+      scrollFrame=null;
+      if(list.scrollTop!==expectedScroll||panel.hidden||list.hidden||!node.isConnected)return;
+      const t=Math.max(0,Math.min(1,(now-began)/lyricScrollDuration));
+      list.scrollTop=start+(target-start)*t*t*(3-2*t);
+      expectedScroll=list.scrollTop;
+      if(t<1)scrollFrame=requestAnimationFrame(step);
+    }
+    scrollFrame=requestAnimationFrame(step);
+  }
+
   function showPosition(){
     const available=hasPosition();
     const milliseconds=available?playheadTime():-1;
@@ -158,7 +187,7 @@ function createLyricsPanel({read,fetchLyrics,save,seek,scrub,setLoop,setRate,tog
     active=current;
     if(active){
       active.node.setAttribute('aria-current','true');
-      active.node.scrollIntoView?.({block:'nearest'});
+      centerLyric(active.node);
     }
   }
 
@@ -169,11 +198,13 @@ function createLyricsPanel({read,fetchLyrics,save,seek,scrub,setLoop,setRate,tog
     get('undo').disabled=!draft?.undo?.length;
     get('redo').disabled=!draft?.redo?.length;
     const message=draft?.error||(draft?.fetching?'Fetching lyrics from LRCLIB…':draft?.saving?'Saving lyrics…':
-      tooLong?'These lyrics exceed the storage limit.':draft?.message||(draft?.loaded&&draft.text!==draft.saved?'Unsaved changes':''));
+      tooLong?'These lyrics exceed the storage limit.':draft?.message||(editing&&draft?.loaded&&draft.text!==draft.saved?'Unsaved changes':''));
     get('status').textContent=[message,draft?.historyError].filter(Boolean).join(' ');
   }
 
   function publishContext(){
+    // Following playback in Now Playing must not replace a saved editor deep link.
+    if(inline)return;
     contextChanged(panel.hidden?null:{
       trackId:track?.id??null,pinned:!!selected,transcribe:editing,line:draft?.selected??0,tab,
     },!panel.hidden&&editing&&draft?.loaded?track.id:null);
@@ -183,7 +214,8 @@ function createLyricsPanel({read,fetchLyrics,save,seek,scrub,setLoop,setRate,tog
     const transcribing=editing&&draft?.loaded;
     const manual=transcribing&&tab==='manual';
     get('track').textContent=track?.title||'Play a song to view or transcribe its lyrics.';
-    get('playback').hidden=!track;
+    get('playback').hidden=inline||!track;
+    get('close').hidden=inline;
     get('editor').hidden=!transcribing;
     get('preview-actions').hidden=!draft?.loaded||transcribing;
     list.hidden=!!transcribing;
@@ -289,14 +321,15 @@ function createLyricsPanel({read,fetchLyrics,save,seek,scrub,setLoop,setRate,tog
     }else if(render&&!panel.hidden)showPosition();
   }
 
-  function setOpen(open){
+  function setOpen(open,follow=false){
+    inline=open&&follow;
     panel.hidden=!open;
-    get('toggle').setAttribute('aria-expanded',String(open));
+    get('toggle').setAttribute('aria-expanded',String(open&&!inline));
     if(open)showTrack();
     else{
       stopLoop();
       void waveform.update(null);
-      if(!track)editing=false;
+      editing=false;
       selected=fallback=null;
       refreshTrack();
       publishContext();
@@ -577,7 +610,11 @@ function createLyricsPanel({read,fetchLyrics,save,seek,scrub,setLoop,setRate,tog
     }
   }
 
-  get('close').onclick=()=>{setOpen(false);get('toggle').focus();};
+  function followPlayback(){
+    setOpen(false);
+    setOpen(true,true);
+  }
+  get('close').onclick=()=>{followPlayback();get('toggle').focus();};
   play.onclick=togglePlayback;
   rate.onchange=async()=>{
     const value=Number(rate.value);
@@ -610,6 +647,8 @@ function createLyricsPanel({read,fetchLyrics,save,seek,scrub,setLoop,setRate,tog
     };
   }
   get('edit').onclick=()=>{
+    inline=false;
+    get('toggle').setAttribute('aria-expanded','true');
     editing=true;showDocument();
     if(tab==='manual')editorRows[draft.selected].text.focus();
     else get('automatic-tab').focus();
@@ -696,13 +735,14 @@ function createLyricsPanel({read,fetchLyrics,save,seek,scrub,setLoop,setRate,tog
 
   return {
     setOpen,
+    followPlayback,
+    get expanded(){return !panel.hidden&&!inline;},
     cancelLoopEdit,
     cancelScrub:waveform.cancelScrub,
     openSong(item){
       selected=item;
-      refreshTrack();
-      if(panel.hidden)setOpen(true);
-      else publishContext();
+      refreshTrack(false);
+      setOpen(true);
     },
     restoreContext({item,pinned,transcribe,line,tab:editorTab}){
       stopLoop();

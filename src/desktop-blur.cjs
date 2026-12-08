@@ -14,17 +14,17 @@ function nativeMouse(){
   return win32;
 }
 
-function postNative(child,message){
+function postNative(child,message,value=0){
   const api=nativeMouse();
   const window=api.find('MediationDesktopBlurDemo','Mediation desktop blur '+child.pid);
-  return window&&api.post(window,message,0,0);
+  return window&&api.post(window,message,value,0);
 }
 
 function createDesktopBlur(owner,{
   onFailure,spawnHelper=spawn,postMessage=postNative,
-  executable=path.join(__dirname,'..','data','desktop-blur-demo','desktop-blur-underlay.exe'),
+  executable=path.join(__dirname,'..','data','desktop-blur-demo','desktop-blur-underlay-v5.exe'),
 }){
-  let enabled=false,active=null,scheduled=false;
+  let enabled=false,active=null,scheduled=false,rendererGone=false;
 
   function closeOverlay(immediate){
     if(!active)return;
@@ -56,16 +56,17 @@ function createDesktopBlur(owner,{
 
   function sync(){
     try{
-      if(!enabled||owner.isDestroyed()){
+      if(!enabled||rendererGone||owner.isDestroyed()){
         closeOverlay(false);
         return;
       }
+      const zoom=owner.webContents.getZoomFactor?.() ?? 1;
       if(active){
-        if(!active.closing)postMessage(active.child,0x8001); // Refresh hover and placement.
+        if(!active.closing)postMessage(active.child,0x8001,Math.round(zoom*1000)); // Refresh hover and placement.
         return;
       }
       const handle=owner.getNativeWindowHandle().readBigUInt64LE().toString();
-      const child=spawnHelper(executable,['--behind',handle],{windowsHide:true,stdio:'ignore'});
+      const child=spawnHelper(executable,['--behind',handle],{windowsHide:true,stdio:'ignore',env:{...process.env,MEDIATION_BLUR_ZOOM:String(zoom)}});
       const overlay={child,closing:false};
       active=overlay;
       child.once('error',error=>{if(active===overlay&&!overlay.closing)fail(error);});
@@ -85,12 +86,23 @@ function createDesktopBlur(owner,{
     setImmediate(()=>{scheduled=false;sync();});
   }
 
-  owner.webContents.on('render-process-gone',()=>closeOverlay(true));
-  owner.webContents.on('did-finish-load',scheduleSync);
+  owner.webContents.on('ipc-message',(_event,channel)=>{
+    if(channel==='desktop-blur:leave' && enabled && active && !active.closing)
+      postMessage(active.child,0x8002);
+  });
+  owner.webContents.on('render-process-gone',()=>{
+    rendererGone=true;
+    closeOverlay(true);
+  });
+  owner.webContents.on('did-finish-load',()=>{
+    rendererGone=false;
+    scheduleSync();
+  });
   for(const event of ['show','focus','restore','move','resize','hide','blur','minimize'])owner.on(event,scheduleSync);
   owner.on('closed',()=>closeOverlay(true));
 
   return {
+    refresh:scheduleSync,
     get enabled(){return enabled;},
     setEnabled(value){
       if(typeof value!=='boolean')throw new Error('Invalid desktop blur setting.');

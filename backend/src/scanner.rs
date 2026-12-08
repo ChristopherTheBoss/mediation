@@ -25,6 +25,11 @@ fn kind(extension: &str) -> Option<&'static str> {
 }
 
 pub fn media_item(file: &Path, metadata: &fs::Metadata) -> Option<Media> {
+    preview_item(file, file, metadata)
+}
+
+// Read the source tags but identify the future library copy by its destination.
+pub fn preview_item(source: &Path, file: &Path, metadata: &fs::Metadata) -> Option<Media> {
     let normalized = paths::absolute(file);
     let file = normalized.as_path();
     let extension = file.extension()?.to_str()?.to_lowercase();
@@ -36,7 +41,7 @@ pub fn media_item(file: &Path, metadata: &fs::Metadata) -> Option<Media> {
         file_string.clone()
     };
     let digest = format!("{:x}", Sha256::digest(identity.as_bytes()));
-    let (tags, duration) = metadata::read(file, media_kind == "music");
+    let (tags, duration) = metadata::read(source, media_kind == "music");
     Some(Media {
         id: digest[..24].into(),
         path: file_string,

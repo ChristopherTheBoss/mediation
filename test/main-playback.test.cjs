@@ -27,8 +27,8 @@ test('library selection and next-track playback continue when saving bookmarks f
       if(method==='steam.discover')return null;
       if(method==='settings.set'){
         if(storageUnavailable)throw new Error('Could not save settings');
-        assert.equal(params.key,'developer_desktop_blur');
-        data.settings={...data.settings,[params.key]:params.value?'1':'0'};
+        assert.ok(['developer_desktop_blur','music_media_break_ms'].includes(params.key));
+        data.settings={...data.settings,[params.key]:params.key==='music_media_break_ms'?String(params.value):(params.value?'1':'0')};
         return data;
       }
       throw new Error('Unexpected backend call: '+method);
@@ -39,17 +39,27 @@ test('library selection and next-track playback continue when saving bookmarks f
     isDestroyed(){return false;}setAppDetails(){}setMenu(menu){this.menu=menu;}setTitle(){}getAccentColor(){return false;}
     show(){this.visible=true;}hide(){this.visible=false;this.emit('hide');}focus(){this.focused=true;}
     isFullScreen(){return !!this.fullscreen;}
+    isVisible(){return !!this.visible;}isMinimized(){return false;}
+    setAccentColor(){}
     setFullScreen(value){this.fullscreen=value;this.emit(value?'enter-full-screen':'leave-full-screen');}
     close(){this.emit('close',{preventDefault(){}});}
     loadFile(){return Promise.resolve();}
   }
   class Mpv extends EventEmitter{
-    constructor(){super();this.ctx=true;this.pitch=1;this.commands=[];players.push(this);}
+    setPeakMeterActive(){}
+    constructor(){super();this.ctx=true;this.pitch=1;this.commands=[];this.entries=[];this.serial=0;this.pos=0;players.push(this);}
     command(...args){
       this.commands.push(args);
+      if(args[0]==='loadfile'){
+        if(args[2]==='replace'){this.entries=[];this.pos=0;}
+        this.entries.push(String(++this.serial));
+      }
+      if(args[0]==='playlist-remove'){this.entries.splice(args[1],1);if(this.pos>args[1])this.pos--;}
       if(args[0]==='set'&&args[1]==='pitch')this.pitch=args[2];
     }
     get(name){
+      if(name==='playlist-playing-pos')return String(this.pos);
+      if(/^playlist\/\d+\/id$/.test(name))return this.entries[Number(name.split('/')[1])]??null;
       if(name==='volume-gain')return '0';
       if(name==='pitch')return String(this.pitch);
       if(name==='seekable')return 'yes';
@@ -73,7 +83,7 @@ test('library selection and next-track playback continue when saving bookmarks f
     './video-scale-transition.cjs':{createVideoScaleTransition:()=>transition},
     './developer-tools.cjs':{attachDeveloperTools:()=>({})},
     './developer-canvas.cjs':{createDeveloperCanvas:()=>({})},
-    './desktop-blur.cjs':{createDesktopBlur:()=>({setEnabled:enabled=>blurChanges.push(enabled)})},
+    './desktop-blur.cjs':{createDesktopBlur:()=>({refresh(){},setEnabled:enabled=>blurChanges.push(enabled)})},
     './designer.cjs':{createAnimationDesigner:()=>({})},
   };
   const requests=[],responses=[];
@@ -82,12 +92,30 @@ test('library selection and next-track playback continue when saving bookmarks f
   vm.runInContext('(function(){\n'+fs.readFileSync(source,'utf8')+'\n})();',context,{filename:source});await ready;
   assert.equal(transportOptions.autoRestart,true);assert.equal(transportOptions.powerMonitor,powerMonitor);
   const contents=windows[0].webContents,event={sender:contents,senderFrame:contents.mainFrame};
+  await t.test('shadow enables native click-through until re-entry or renderer replacement',()=>{
+    const calls=[];
+    windows[0].setIgnoreMouseEvents=(...args)=>calls.push(args);
+    const hover=value=>contents.emit('ipc-message',event,'window:shadow-pass-through',value);
+    hover(true);hover(true);hover(false);hover(true);
+    contents.emit('did-start-navigation',{isMainFrame:true,isSameDocument:false});
+    assert.deepEqual(calls.map(([ignore,options])=>[ignore,options.forward]),[
+      [true,true],[false,undefined],[true,true],[false,undefined],
+    ]);
+  });
   await t.test('Spotify album launch passes only a validated album URI to the shell',async()=>{
     const launch=handlers.get('music:open-spotify-album');
     assert.match((await launch(event,'https://example.com')).error,/Invalid Spotify album ID/);
     assert.deepEqual(opened,[]);
     assert.equal((await launch(event,'0sNOF9WDwhWunNAHPD3Baj')).ok,true);
     assert.deepEqual(opened,['spotify:album:0sNOF9WDwhWunNAHPD3Baj']);
+  });
+  await t.test('Bandcamp launches an album-only search when a release group is unknown',async()=>{
+    const launch=handlers.get('music:open-bandcamp');
+    assert.equal((await launch(event,{artist:'A+B',title:'Live / 2026'})).ok,true);
+    const url=new URL(opened.at(-1));
+    assert.equal(url.origin+url.pathname,'https://bandcamp.com/search');
+    assert.deepEqual(Object.fromEntries(url.searchParams),{q:'A+B Live / 2026',item_type:'a'});
+    assert.match((await launch(event,{artist:'Artist'})).error,/album title/);
   });
   await t.test('desktop blur restores the saved setting and only applies changes after saving',async()=>{
     assert.deepEqual(blurChanges,[true]);
@@ -144,7 +172,8 @@ test('library selection and next-track playback continue when saving bookmarks f
     assert.equal(requests.length,4);
   });
   const control=handlers.get('player:control');
-  const volumeCommands=player=>player.commands.filter(([action,name])=>action==='loadfile'||name==='volume');
+  const transport=player=>player.commands.filter(([action,file,mode])=>action!=='playlist-remove'&&!(action==='loadfile'&&mode==='append'));
+  const volumeCommands=player=>transport(player).filter(([action,name])=>action==='loadfile'||name==='volume');
   assert.equal((await control(event,'volume',42)).ok,true);
   assert.equal((await control(event,'speed',0.75)).value.playbackRate,0.75);
   assert.equal((await control(event,'speed',0)).ok,false);
@@ -163,7 +192,7 @@ test('library selection and next-track playback continue when saving bookmarks f
   await t.test('native scrub changes direction and restores playback at the released position',async()=>{
     const player=players[0],send=(phase,value)=>control(event,'scrub',{phase,id:'a',token:1,...value});
     assert.equal((await send('start',{position:33.5,rate:-3})).value.scrubbing,true);
-    assert.deepEqual(player.commands.slice(-7),[
+    assert.deepEqual(transport(player).slice(-7),[
       ['set','keep-open','always'],['set','pause','yes'],['set','volume-gain',20*Math.log10(.5)],['set','play-direction','backward'],
       ['set','speed',3],['seek',33.5,'absolute+exact'],['set','pause','no'],
     ]);
@@ -176,13 +205,13 @@ test('library selection and next-track playback continue when saving bookmarks f
     assert.equal((await control(event,'volume',40)).ok,true);
     assert.deepEqual(player.commands.at(-1),['set','volume',40]);
     assert.equal((await send('finish',{position:34})).ok,true);
-    assert.deepEqual(player.commands.slice(-6),[
+    assert.deepEqual(transport(player).slice(-6),[
       ['set','pause','yes'],['set','volume-gain',0],['set','speed',1.5],['seek',34,'absolute+exact'],['set','keep-open','no'],['set','pause','no'],
     ]);
     player.emit('state',{position:34,duration:200,paused:true,idle:false});
     assert.equal((await send('start',{position:33.5,rate:-3})).value.scrubbing,true);
     assert.equal((await send('cancel')).ok,true);
-    assert.deepEqual(player.commands.slice(-6),[
+    assert.deepEqual(transport(player).slice(-6),[
       ['set','volume-gain',0],['set','play-direction','forward'],['set','speed',1.5],['seek',34,'absolute+exact'],['set','keep-open','no'],['set','pause','yes'],
     ]);
     player.emit('state',{position:34,duration:200,paused:false,idle:false});
@@ -226,8 +255,8 @@ test('library selection and next-track playback continue when saving bookmarks f
   events.length=0;
   const selected=await handlers.get('player:play')(event,'b',['a','b','c']);
   assert.equal(selected.ok,true);assert.equal(selected.value.current,'b');assert.equal(selected.value.positions.a,34);
-  assert.deepEqual(players[0].commands.at(-5),['set','ab-loop-b','no']);
-  assert.deepEqual(players[0].commands.at(-2),['set','speed',1.5]);
+  assert.deepEqual(transport(players[0]).at(-5),['set','ab-loop-b','no']);
+  assert.deepEqual(transport(players[0]).at(-2),['set','speed',1.5]);
   const next=await handlers.get('player:control')(event,'next');
   assert.equal(next.ok,true);assert.equal(next.value.current,'c');
   const paused=await control(event,'pause');
@@ -235,7 +264,7 @@ test('library selection and next-track playback continue when saving bookmarks f
   for(const response of [selected,next,paused])assert.equal(Object.hasOwn(response.value,'items'),false);
   assert.equal(events.some(([channel])=>channel==='library'),false);
   assert.deepEqual(events.filter(([channel])=>channel==='playback').map(([,event])=>event.current),['b','c']);
-  assert.deepEqual(players[0].commands.filter(command=>command[0]==='loadfile').map(command=>command[1]),['a.flac','b.flac','c.flac']);
+  assert.deepEqual(transport(players[0]).filter(command=>command[0]==='loadfile').map(command=>command[1]),['a.flac','b.flac','c.flac']);
   players[0].emit('state',{position:0,duration:0,idle:true});
   const commandsBeforeIdleChange=players[0].commands.length;
   assert.equal((await control(event,'volume',0)).ok,true);
@@ -243,6 +272,42 @@ test('library selection and next-track playback continue when saving bookmarks f
   assert.equal((await handlers.get('player:play')(event,'a',['a','b','c'])).ok,true);
   assert.deepEqual(volumeCommands(players[0]).at(-2),['set','volume',0]);
   assert.ok(notices.some(message=>message.includes('Could not save playback position')));
+  await t.test('native handoffs advance repeated songs once without loading them twice or waiting for bookmarks',async()=>{
+    const player=players[0],old=player.entries.slice(),play=handlers.get('player:play');
+    const start=player.commands.length;
+    await play(event,'a',['a','b','b']);
+    events.length=0;
+    player.emit('ended',old[0]);player.emit('file-started',old[1]);
+    assert.equal(events.length,0,'ignore old queue events after replacement');
+    for(let i=1;i<=2;i++){
+      const [from,to]=player.entries;
+      assert.ok(from&&to&&from!==to);
+      player.pos=1;player.emit('ended',from);player.emit('file-started',to);player.emit('file-loaded',to);
+      const status=events.filter(([c])=>c==='playback').at(-1)[1];
+      assert.equal(status.index,i);assert.equal(status.current,'b');assert.equal(status.idle,false);
+      assert.equal(status.position,0);
+    }
+    assert.deepEqual(player.commands.slice(start).filter(([op])=>op==='loadfile').map(c=>c.slice(1,3)),[
+      ['a.flac','replace'],['b.flac','append'],['b.flac','append'],
+    ]);
+    player.emit('ended',player.entries[0]);await new Promise(resolve=>setImmediate(resolve));
+    assert.ok(notices.includes('Queue finished'));
+  });
+  await t.test('music lookahead respects live disc-pause changes and does not append video',async()=>{
+    storageUnavailable=false;
+    const player=players[0],play=handlers.get('player:play'),delay=handlers.get('music:media-break');
+    items.find(x=>x.id==='b').tags={album:'Pair',discNumber:1};
+    items.find(x=>x.id==='c').tags={album:'Pair',discNumber:2};
+    await play(event,'b',['b','c','movie']);
+    assert.equal(player.entries.length,1);
+    await delay(event,0);assert.equal(player.entries.length,2);
+    await delay(event,3000);assert.equal(player.entries.length,1);
+    player.emit('ended',player.entries[0]);
+    assert.equal(events.filter(([c])=>c==='playback').at(-1)[1].intermission.kind,'disc');
+    await control(event,'pause');
+    assert.equal(player.entries.length,1,'video remains on the explicit playback path');
+    assert.equal(player.commands.filter(([op])=>op==='loadfile').at(-1)[1],'c.flac');
+  });
   await t.test('hardware-decoded video uses forward previews and seeks on backward release',async()=>{
     await handlers.get('player:play')(event,'a',['a','movie']);
     assert.equal((await control(event,'next')).value.current,'movie');

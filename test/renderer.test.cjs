@@ -9,12 +9,16 @@ function loadRenderer(window,{width=520,height=850}={}){
   Object.defineProperties(main,{clientWidth:{get:()=>width},clientHeight:{get:()=>height}});
   grid.getBoundingClientRect=()=>({top:48-main.scrollTop,width});
   const style=grid.style;
-  style.setProperty('--album-min-cover','150px');
+  style.setProperty('--album-cover-size','150px');
   style.setProperty('--album-heading-gap','12px');
   style.setProperty('--album-caption-height','42px');
-  style.columnGap='22px';style.rowGap='24px';
+  style.setProperty('--album-caption-display','block');
+  style.columnGap='24px';style.rowGap='24px';
   window.eval(fs.readFileSync(path.join(__dirname,'../node_modules/.cache/mumedia/virtual-core.js'),'utf8'));
+  window.eval(fs.readFileSync(path.join(__dirname,'../src/album-reflow.js'),'utf8'));
+  window.eval(fs.readFileSync(path.join(__dirname,'../src/snap-motion.js'),'utf8'));
   window.eval(fs.readFileSync(path.join(__dirname,'../src/album-grid.js'),'utf8'));
+  window.eval(fs.readFileSync(path.join(__dirname,'../src/border-scrollbar.js'),'utf8'));
   window.eval(fs.readFileSync(path.join(__dirname,'../src/media-seek.js'),'utf8'));
   window.eval(fs.readFileSync(path.join(__dirname,'../src/waveform-seek.js'),'utf8'));
   window.eval(fs.readFileSync(path.join(__dirname,'../src/cover-palette.js'),'utf8'));
@@ -25,15 +29,86 @@ function loadRenderer(window,{width=520,height=850}={}){
   window.eval(fs.readFileSync(path.join(__dirname,'../node_modules/animejs/dist/bundles/anime.umd.min.js'),'utf8'));
   window.anime.engine.useDefaultMainLoop=false;
   window.eval(fs.readFileSync(path.join(__dirname,'../src/play-pause.js'),'utf8'));
+  window.eval(fs.readFileSync(path.join(__dirname,'../src/stereo-peak-meter.js'),'utf8'));
   let icon;const create=window.createPlayPauseIcon;
   window.createPlayPauseIcon=button=>(icon=create(button));
   window.eval(fs.readFileSync(path.join(__dirname,'../src/grid-reflow.js'),'utf8'));
   window.eval(fs.readFileSync(path.join(__dirname,'../src/scrobble-library.js'),'utf8'));
   window.eval(fs.readFileSync(path.join(__dirname,'../src/search-transition.js'),'utf8'));
   window.eval(fs.readFileSync(path.join(__dirname,'../src/playback-shortcuts.js'),'utf8'));
+  window.eval(fs.readFileSync(path.join(__dirname,'../src/window-gestures.js'),'utf8'));
+  window.eval(fs.readFileSync(path.join(__dirname,'../src/database-panel.js'),'utf8'));
+  window.eval(fs.readFileSync(path.join(__dirname,'../src/playlist-panel.js'),'utf8'));
   window.eval(fs.readFileSync(path.join(__dirname,'../src/renderer.js'),'utf8'));
   return icon;
 }
+
+function dragPlaylistSource(w,node,target,edge='top'){
+  const data=new Map();
+  const transfer={
+    get types(){return [...data.keys()];},
+    setData:(type,value)=>data.set(type,value),
+    getData:type=>data.get(type)||'',
+    clearData:()=>data.clear(),
+    setDragImage(){},
+  };
+  const event=new w.Event('dragstart',{bubbles:true,cancelable:true});
+  Object.defineProperty(event,'dataTransfer',{value:transfer});
+  node.dispatchEvent(event);
+  assert.equal(w.isPlaylistDrag(transfer),true);
+  const source=structuredClone(w.readPlaylistDrop(transfer));
+  assert.equal(transfer.effectAllowed,source.kind==='playlist-entry'?'move':'copy');
+  if(target){
+    for(const type of ['dragenter','dragover','drop']){
+      const drag=new w.Event(type,{bubbles:true,cancelable:true});
+      Object.defineProperty(drag,'dataTransfer',{value:transfer});
+      Object.defineProperty(drag,'clientY',{value:edge==='top'?-1:1});
+      const surface=target.id==='playlist-toggle'&&type!=='dragenter'?w.document.querySelector('#playlist-panel'):target;
+      surface.dispatchEvent(drag);
+      assert.ok(drag.defaultPrevented);
+      if(type==='dragover'&&target.dataset.entryId)assert.equal(target.dataset.dropEdge,edge);
+    }
+  }
+  node.dispatchEvent(new w.Event('dragend',{bubbles:true}));
+  assert.equal(w.readPlaylistDrop(transfer),null);
+  return source;
+}
+
+test('Developer databases gate catalog actions on the matching server and refresh after starting it',async t=>{
+  const dom=new JSDOM(fs.readFileSync(path.join(__dirname,'../src/index.html'),'utf8'),{runScripts:'outside-only',pretendToBeVisual:true});
+  const w=dom.window,doc=w.document;
+  t.after(()=>w.close());
+  let checks=0,online=false;
+  const calls=[];
+  const api={
+    async databaseStatus(){
+      checks++;
+      const db=(id,kind,state)=>({id,kind,state,name:id,location:id,detail:'status'});
+      return {job:null,databases:[db('primary','PostgreSQL',online?'online':'offline'),db('archive','PostgreSQL','online'),
+        db('library','SQLite','online'),db('catalog','SQLite','missing')]};
+    },
+    async runDatabaseScript(id,action){
+      calls.push([id,action]);online=true;
+      return {phase:'done',label:'Start server',message:'Database is online.'};
+    },
+    subscribe(){},
+  };
+  w.eval(fs.readFileSync(path.join(__dirname,'../src/database-panel.js'),'utf8'));
+  const panel=w.createDatabasePanel(doc.querySelector('#settings-developer-database'),api);
+  const flush=()=>new Promise(resolve=>setImmediate(resolve));
+  const match=doc.querySelector('[data-db-action="match"]');
+  assert.equal(checks,0);
+  panel.setActive(true);await flush();
+  assert.equal(match.disabled,true);
+  assert.equal(doc.querySelector('[data-db-action="links"]').disabled,true);
+  const start=doc.querySelector('[aria-label="Start server · primary"]');
+  assert.equal(start.hidden,false);start.click();await flush();
+  assert.deepEqual(calls,[['primary','start']]);assert.equal(start.hidden,true);
+  assert.equal(match.disabled,false);assert.equal(doc.querySelector('[data-db-action="links"]').disabled,true);
+  const checked=checks;
+  panel.setActive(false);doc.dispatchEvent(new w.Event('visibilitychange'));await flush();
+  assert.equal(checks,checked);
+});
 
 test('untracked music initiates batch review without writes, and Music settings reopen all files',async t=>{
   const dom=new JSDOM(fs.readFileSync(path.join(__dirname,'../src/index.html'),'utf8'),{runScripts:'outside-only',pretendToBeVisual:true,url:'https://mumedia.local/'});t.after(()=>dom.window.close());
@@ -55,9 +130,11 @@ test('Music setting shows ghost covers and imported play counts beside local alb
   const data={items:[song('local','Song',{album:'Owned',artist:'Band'})],folders:[],favorites:[],positions:{},queue:[],index:-1};
   const remoteTrack={id:'remote-song',recordingMbid:'01234567-89ab-cdef-0123-000000000003',title:'Remote song',artist:'Band',plays:2,aliases:[]};
   const spotifyId='0sNOF9WDwhWunNAHPD3Baj',spotifyOpened=[],listeners={};
-  const spotifyLookups=[],spotifyAnswers=[];
+  const spotifyLookups=[],spotifyAnswers=[],bandcampOpened=[],groupsOpened=[];
   let ghostPlaytime=180000;
   w.reel={library:async()=>data,subscribe:(name,fn)=>listeners[name]=fn,
+    openBandcampAlbum:async album=>bandcampOpened.push(album),
+    openMusicBrainzGroup:async id=>groupsOpened.push(id),
     openSpotifyAlbum:async id=>spotifyOpened.push(id),setScrobbleDisplay:async enabled=>({...data,musicShowScrobbles:enabled}),
     findSpotifyMatch:async (...args)=>{
       spotifyLookups.push(args);
@@ -81,6 +158,18 @@ test('Music setting shows ghost covers and imported play counts beside local alb
   toggle.click();
   await flush();
   assert.equal(doc.querySelectorAll('.album-group').length,2);
+  for(const cover of doc.querySelectorAll('.album-open')){
+    cover.dispatchEvent(new w.KeyboardEvent('keydown',{key:'F10',shiftKey:true,bubbles:true,cancelable:true}));
+    [...doc.querySelectorAll('[role="menuitem"]')].find(button=>button.textContent==='Open MusicBrainz release group').click();
+    await flush();
+    cover.dispatchEvent(new w.KeyboardEvent('keydown',{key:'F10',shiftKey:true,bubbles:true,cancelable:true}));
+    [...doc.querySelectorAll('[role="menuitem"]')].find(button=>button.textContent==='Find on Bandcamp').click();
+    await flush();
+  }
+  assert.deepEqual(groupsOpened,['owned','ghost']);
+  assert.deepEqual(bandcampOpened.map(album=>[album.id,album.title,album.artist]),[
+    ['owned','Owned','Band'],['ghost','Listened','Band'],
+  ]);
   assert.equal(doc.querySelector('.album-title').textContent,'Owned');
   ghostPlaytime=540000;
   listeners['scrobble-library-changed']('history');
@@ -90,6 +179,7 @@ test('Music setting shows ghost covers and imported play counts beside local alb
   assert.equal(doc.querySelector('.album-track .track-play-count').textContent,'4 plays');
   doc.querySelector('#albums-back').click();
   const ghostCover=doc.querySelector('.ghost-album .album-open');
+  assert.deepEqual(dragPlaylistSource(w,ghostCover),{kind:'ghost-album',albumId:'ghost'});
   ghostCover.click();
   await flush();
   assert.deepEqual(spotifyOpened,[spotifyId]);
@@ -101,6 +191,8 @@ test('Music setting shows ghost covers and imported play counts beside local alb
   await flush();
   assert.deepEqual(spotifyOpened,[spotifyId,spotifyId]);
   rightClick(w,ghostCover);
+  assert.deepEqual(dragPlaylistSource(w,doc.querySelector('.ghost-track .track-title')),
+    {kind:'ghost-track',albumId:'ghost',trackId:remoteTrack.id});
   assert.equal(doc.querySelector('.ghost-track .track-play-count').textContent,'2 plays');
   assert.equal(doc.querySelector('.ghost-album .track-play'),null);
   const matchDialog=doc.querySelector('#spotify-match');
@@ -154,8 +246,7 @@ test('virtual albums reuse covers warmed outside the DOM, and mount only rows ne
   doc.querySelector('[data-view="music"]').click();
   const main=doc.querySelector('main'),tile=index=>doc.querySelector(`[data-album-index="${index}"]`);
   const scrollTo=index=>{
-    const coverWidth=(520-44)/3;
-    main.scrollTop=48+Math.floor(index/3)*(coverWidth+12+42+24);
+    main.scrollTop=48+Math.floor(index/3)*(150+12+42+24);
     main.dispatchEvent(new w.Event('scroll'));
   };
   scrollTo(20);
@@ -231,7 +322,7 @@ test('count-sized album browsing fills ahead while idle and prioritizes a scroll
   await flush();
   doc.querySelector('[data-view="music"]').click();
   await flush();
-  assert.equal(doc.querySelector('#result-count').textContent,'1500 albums · 1500 tracks');
+  assert.equal(doc.querySelector('#settings-music #music-library-totals').textContent,'1500 albums · 1500 tracks');
   assert.ok(parseFloat(doc.querySelector('#grid').style.height)>100000);
   assert.ok(doc.querySelector('.album-grid-placeholder'));
   assert.equal(doc.querySelector('.album-title'),null);
@@ -242,7 +333,7 @@ test('count-sized album browsing fills ahead while idle and prioritizes a scroll
   await new Promise(resolve=>setTimeout(resolve,125));
   assert.ok(requests.length>afterFirst,'background batches continue without scrolling');
   const main=doc.querySelector('main');
-  const stride=(520-44)/3+12+42+24;
+  const stride=150+12+42+24;
   main.scrollTop=48+Math.floor(1200/3)*stride;
   const beforeJump=requests.length;
   main.dispatchEvent(new w.Event('scroll'));
@@ -431,9 +522,9 @@ test('renderer imports a library, searches, favorites, starts queue and updates 
   const flush=()=>new Promise(r=>setImmediate(r));
   await flush();
   const document=window.document;
-  assert.equal(document.querySelector('#engine-status').textContent,'libmpv · ready');
-  listeners.library({engine:true});assert.equal(document.querySelector('#engine-status').textContent,'libmpv · connected');
-  listeners.library({engine:false,engineAvailable:false});assert.equal(document.querySelector('#engine-status').textContent,'libmpv · setup needed');
+  assert.equal(document.querySelector('#settings-engine-status').textContent,'libmpv · ready');
+  listeners.library({engine:true});assert.equal(document.querySelector('#settings-engine-status').textContent,'libmpv · connected');
+  listeners.library({engine:false,engineAvailable:false});assert.equal(document.querySelector('#settings-engine-status').textContent,'libmpv · setup needed');
   listeners.library({engineAvailable:true});
   assert.equal(document.querySelectorAll('.card').length,2);
   const search=document.querySelector('#search');search.value='morning';search.dispatchEvent(new window.Event('input'));
@@ -549,6 +640,237 @@ async function albumFixture(t,items,{font,magicAction,volume,control,waveform,re
   document.querySelector('.nav[data-view="music"]').click();
   return {window,document,listeners,played,flush};
 }
+
+test('dragging a filtered album copies every track in album order, and dragging a song copies only it',async t=>{
+  const f=await albumFixture(t,[
+    song('second','Needle',{album:'Record',artist:'Artist',trackNumber:2}),
+    song('first','Opening',{album:'Record',artist:'Artist',trackNumber:1}),
+  ]);
+  const search=f.document.querySelector('#search');
+  search.value='Needle';search.dispatchEvent(new f.window.Event('input'));
+  const cover=f.document.querySelector('.album-open');
+  assert.deepEqual(dragPlaylistSource(f.window,cover),{kind:'local-album',ids:['first','second']});
+  rightClick(f.window,cover);
+  assert.deepEqual(dragPlaylistSource(f.window,f.document.querySelector('.track-play')),{kind:'local-track',id:'second'});
+  assert.deepEqual(f.played,[]);
+});
+
+test('dropping onto the collapsed playlist tab creates a playlist and queues a second drop into it',async t=>{
+  const items=[song('first','Opening',{album:'Record',artist:'Artist',trackNumber:1}),
+    song('second','Closing',{album:'Record',artist:'Artist',trackNumber:2})];
+  const f=await albumFixture(t,items);
+  let store;
+  t.after(()=>store?.close());
+  const {data}=require('./helpers/backend.cjs').fixture(t);
+  const {createPlaylists}=require('../src/playlists.cjs');
+  store=createPlaylists(data,{musicItems:()=>items});
+  Object.assign(f.window.reel,{listPlaylists:store.list,createPlaylist:store.create,addToPlaylist:store.append,
+    renamePlaylist:store.rename,removePlaylistTrack:store.remove,movePlaylistTrack:store.move});
+  const el=id=>f.document.getElementById('playlist-'+id);
+  const cover=f.document.querySelector('.album-open');
+  dragPlaylistSource(f.window,cover,el('toggle'));
+  assert.equal(el('panel').hidden,false);
+  rightClick(f.window,cover);
+  dragPlaylistSource(f.window,f.document.querySelector('.track-play'),el('panel'));
+  await f.flush();
+  const titles=()=>Array.from(el('tracks').querySelectorAll('.playlist-track-title'),e=>e.textContent);
+  assert.deepEqual(titles(),['Opening','Closing','Opening']);
+  assert.equal(el('name').value,'Playlist 1');
+  el('name').value='Driving';
+  el('name').dispatchEvent(new f.window.Event('input'));
+  el('create').requestSubmit();
+  await f.flush();
+  el('tracks').querySelector('.playlist-remove').click();
+  await f.flush();
+  assert.deepEqual(titles(),['Closing','Opening']);
+  el('play').click();
+  await f.flush();
+  assert.deepEqual(f.played,[['second',['second','first']]]);
+  const [saved]=await store.list();
+  assert.equal(saved.name,'Driving');
+  assert.deepEqual(saved.tracks.map(track=>track.id),['second','first']);
+  const row=index=>el('tracks').children[index];
+  dragPlaylistSource(f.window,row(1).firstElementChild,row(0));
+  await f.flush();
+  assert.deepEqual(titles(),['Opening','Closing']);
+  dragPlaylistSource(f.window,f.document.querySelector('.track-play'),row(0),'bottom');
+  await f.flush();
+  assert.deepEqual(titles(),['Opening','Opening','Closing']);
+  dragPlaylistSource(f.window,row(0),row(2),'bottom');
+  await f.flush();
+  assert.deepEqual(titles(),['Opening','Closing','Opening']);
+  assert.equal((await store.list())[0].tracks.at(-1).entryId,saved.tracks[1].entryId);
+});
+
+test('album wheel detents scroll by measured rows and fine pixel deltas stay native',async t=>{
+  const {window,document}=await albumFixture(t,[song('one','First')]);
+  const main=document.querySelector('main');
+  function wheel(deltaY,wheelDeltaY){
+    const event=new window.WheelEvent('wheel',{deltaY,bubbles:true,cancelable:true});
+    Object.defineProperty(event,'wheelDeltaY',{value:wheelDeltaY});
+    main.dispatchEvent(event);
+    return event.defaultPrevented;
+  }
+  const initial=main.scrollTop;
+  const moves=[];
+  Object.defineProperty(main,'scrollHeight',{value:3000});
+  main.scrollTo=({top,behavior})=>moves.push([top,behavior]);
+  let step;
+  window.requestAnimationFrame=callback=>{step=callback;return 1;};
+  window.cancelAnimationFrame=()=>{};
+  Object.defineProperty(window.performance,'now',{value:()=>1000});
+  assert.equal(wheel(100,-120),true);
+  assert.equal(wheel(100,-120),true);
+  step(1110);
+  assert.deepEqual(moves.at(-1),[initial+114,'instant']);
+  step(1220);
+  assert.deepEqual(moves.at(-1),[initial+456,'instant']);
+  main.scrollTop=300;
+  assert.equal(wheel(-100,120),true);
+  step(1220);
+  assert.deepEqual(moves.at(-1),[72,'instant']);
+  assert.equal(wheel(3,-3),false);
+});
+
+test('manual queue scrolling defers only requested centering until 30 seconds of inactivity',async t=>{
+  const {window,document,listeners}=await albumFixture(t,[song('one','First'),song('two','Second')]);
+  const pending=new Map(),centered=[];
+  const schedule=window.setTimeout.bind(window),cancel=window.clearTimeout.bind(window);
+  window.setTimeout=(fn,ms,...args)=>{
+    if(ms!==30000)return schedule(fn,ms,...args);
+    const id=Symbol();pending.set(id,fn);return id;
+  };
+  window.clearTimeout=id=>{if(!pending.delete(id))cancel(id);};
+  const expire=()=>{
+    assert.equal(pending.size,1);
+    const [id,fn]=pending.entries().next().value;
+    pending.delete(id);fn();
+  };
+  const panel=document.getElementById('queue-panel');
+  window.HTMLElement.prototype.scrollIntoView=function(){
+    if(this.matches('.queue-item'))centered.push(this.querySelector('.queue-title').textContent);
+  };
+  const play=index=>listeners.playback({queue:['one','two'],current:['one','two'][index],index,
+    paused:false,idle:false,position:0,duration:90,volume:70});
+  const scroll=()=>panel.dispatchEvent(new window.WheelEvent('wheel',{deltaY:100}));
+  play(0);
+  centered.length=0;
+  scroll();expire();
+  assert.deepEqual(centered,[]);
+  scroll();play(1);
+  assert.deepEqual([...panel.querySelectorAll('[aria-current="true"] .queue-title')].map(node=>node.textContent),['Second']);
+  const original=pending.keys().next().value;
+  scroll();play(0);
+  assert.equal(pending.has(original),false);
+  assert.deepEqual(centered,[]);
+  expire();
+  assert.deepEqual(centered,['First']);
+  play(1);
+  assert.deepEqual(centered,['First','Second']);
+});
+
+test('left border scrollbar follows lyrics, transcription, and panel overflow independently',async t=>{
+  const {window,document}=await albumFixture(t,[song('one','First')]);
+  const get=id=>document.getElementById(id);
+  const rail=get('lyrics-scrollbar'),lines=get('lyrics-lines'),rows=get('lyrics-rows'),panel=get('lyrics-panel');
+  assert.equal(rail.dataset.side,'left');
+  rail.getBoundingClientRect=()=>({top:50,height:200});
+  const size=(node,height,total)=>Object.defineProperties(node,{
+    clientHeight:{value:height,configurable:true},scrollHeight:{value:total,configurable:true},
+  });
+  size(lines,100,400);
+  lines.dispatchEvent(new window.Event('scroll'));
+  assert.equal(rail.getAttribute('aria-controls'),lines.id);
+  assert.equal(rail.firstElementChild.style.height,'50px');
+  rail.dispatchEvent(new window.KeyboardEvent('keydown',{key:'End'}));
+  assert.equal(lines.scrollTop,300);
+  size(lines,0,0);
+  size(rows,120,600);
+  rows.append(document.createElement('div'));
+  await Promise.resolve();
+  assert.equal(rail.getAttribute('aria-controls'),rows.id);
+  rail.dispatchEvent(new window.WheelEvent('wheel',{deltaY:50,cancelable:true}));
+  assert.equal(rows.scrollTop,50);
+  assert.equal(lines.scrollTop,300);
+  size(panel,200,350);
+  panel.dispatchEvent(new window.Event('scroll'));
+  assert.equal(rail.getAttribute('aria-controls'),panel.id);
+  size(panel,200,200);
+  size(rows,120,120);
+  rows.replaceChildren();
+  await Promise.resolve();
+  assert.equal(rail.hasAttribute('data-scrollable'),false);
+});
+
+test('queue border scrollbar follows queue changes and scrolls independently',async t=>{
+  const {window,document}=await albumFixture(t,[song('one','First')]);
+  const panel=document.getElementById('queue-panel'),rail=document.getElementById('queue-scrollbar');
+  document.getElementById('queue-toggle').click();
+  Object.defineProperties(panel,{clientHeight:{value:200},scrollHeight:{value:800}});
+  rail.getBoundingClientRect=()=>({top:300,height:200});
+  panel.append(document.createElement('button'));
+  await Promise.resolve();
+  assert.equal(rail.firstElementChild.style.height,'50px');
+  const main=document.querySelector('main'),before=main.scrollTop;
+  rail.dispatchEvent(new window.KeyboardEvent('keydown',{key:'End'}));
+  assert.equal(panel.scrollTop,600);
+  assert.equal(main.scrollTop,before);
+});
+
+test('album grid snaps scrollbar and autoscroll endings to the padded top of a row',async t=>{
+  const {window,document,listeners}=await albumFixture(t,[song('one','First')]);
+  const main=document.querySelector('main');
+  main.getBoundingClientRect=()=>({top:0,left:0,bottom:850,right:530});
+  document.elementFromPoint=()=>main;
+  Object.defineProperty(main,'scrollHeight',{value:3000});
+  // The fixture's first row starts at 48 px, with a 24 px inset requested at rest.
+  main.style.paddingTop='24px';
+  window.dispatchEvent(new window.Event('resize'));
+  const moves=[];
+  main.scrollTo=options=>moves.push(options);
+  const end=()=>main.dispatchEvent(new window.Event('scrollend'));
+  const native=listeners['native-scroll-input'];
+
+  const rail=document.getElementById('library-scrollbar');
+  rail.getBoundingClientRect=()=>({top:0,height:850});
+  rail.setPointerCapture=()=>{};
+  main.dispatchEvent(new window.Event('scroll'));
+  assert.equal(rail.getAttribute('aria-valuemax'),String(3000-main.clientHeight));
+  const pointer=(target,type,clientY)=>target.dispatchEvent(new window.MouseEvent(type,{clientY,bubbles:true}));
+  pointer(rail.firstElementChild,'pointerdown',10);
+  const y=10+260*850/3000;
+  pointer(rail,'pointermove',y);
+  end();
+  assert.equal(moves.length,0);
+  pointer(rail,'pointerup',y);
+  assert.deepEqual(moves.map(({top,behavior})=>[top,behavior]),[[252,'smooth']]);
+
+  rail.dispatchEvent(new window.KeyboardEvent('keydown',{key:'Home'}));
+  pointer(rail.firstElementChild,'pointerdown',10);
+  pointer(rail,'pointerup',900);
+  main.dispatchEvent(new window.Event('scroll'));
+  assert.equal(main.scrollTop,3000-main.clientHeight);
+  assert.equal(rail.getAttribute('aria-valuenow'),rail.getAttribute('aria-valuemax'));
+  assert.equal(moves.length,1,'the bottom stays reachable even between row stops');
+
+  native({autoscrolling:true});
+  main.scrollTop=495;
+  end();
+  assert.equal(moves.length,1,'the grid stays put when autoscrolling pauses');
+  native({autoscrolling:false});
+  assert.equal(moves.at(-1).top,480);
+
+  native({autoscrolling:true});
+  main.scrollTop=690;
+  native({autoscrolling:false});
+  assert.equal(moves.length,2,'the final scroll event determines the position after exit');
+  end();
+  assert.equal(moves.at(-1).top,708);
+
+  main.scrollTop=750;
+  end();
+  assert.equal(moves.length,3);
+});
 
 test('lyrics deep links open the requested song and restarts restore the transcription context',async t=>{
   const items=[song('one','First'),song('two','Second')];
@@ -819,7 +1141,7 @@ test('lyrics panel transcribes, stamps and saves the current song with timed pla
   const viewBox=()=>lyricWaveform.getAttribute('viewBox').split(' ').map(Number);
   assert.ok(Math.abs(viewBox()[0]+42.56)<0.001);
   assert.deepEqual(viewBox().slice(1),[0,480,32],'480 SVG units cover 30 seconds at 16 units per second');
-  assert.equal(get('seek').querySelector('seek-track svg').getAttribute('viewBox'),'0 0 2048 32');
+  assert.match(decodeURIComponent(get('seek').style.getPropertyValue('--waveform-mask')),/viewBox="0 0 2048 32"/);
   const lyricRows=()=>[...get('lyrics-rows').querySelectorAll('.lyrics-edit-row')];
   const boundary=(index,edge)=>lyricRows()[index].querySelector(`[data-boundary="${edge}"]`);
   const field=index=>lyricRows()[index].querySelector('span[contenteditable]');
@@ -980,9 +1302,11 @@ test('lyrics panel transcribes, stamps and saves the current song with timed pla
   get('lyrics-play').click();
   await flush();
   assert.deepEqual(calls,[['seek',17.25],['pause']]);
+  assert.equal(get('queue-panel').hidden,false);
+  assert.equal(get('lyrics-panel').parentElement,get('now-panel'));
   get('queue-toggle').click();
   assert.equal(get('lyrics-panel').hidden,true);
-  assert.equal(get('queue-panel').hidden,false);
+  assert.equal(get('queue-panel').hidden,true);
 
   const reopened=await albumFixture(t,[song('one','First')]);
   reopened.window.reel.readLyrics=async()=>saved[0][1];
@@ -1313,7 +1637,8 @@ test('Music groups by album artist, orders discs/tracks, and plays an album queu
   const group=[...f.document.querySelectorAll('.album-group')].find(g=>g.querySelector('.album-detail').textContent.includes('Various Artists'));
   assert.equal(group.querySelector('.album-track'),null);
   assert.ok(group.querySelector('.album-detail').textContent.includes('2004'));
-  assert.equal(f.document.querySelector('#result-count').textContent,'2 albums · 4 tracks');
+  assert.equal(f.document.querySelector('#section-title').parentElement.hidden,true);
+  assert.equal(f.document.querySelector('#settings-music #music-library-totals').textContent,'2 albums · 4 tracks');
   group.querySelector('.album-open').click();await f.flush();
   assert.deepEqual(f.played.at(-1),['two',['two','ten','disc2']]);
   const cover=[...f.document.querySelectorAll('.album-group')].find(node=>node.dataset.albumKey===group.dataset.albumKey);
@@ -1461,6 +1786,9 @@ test('Settings shares sidebar navigation and keeps the window controls available
   const opener=document.getElementById('settings-open');
   const windowControls=document.querySelector('.window-controls');
   const windowDrag=document.querySelector('.window-drag');
+  const windowFrame=document.querySelector('.window-frame');
+  const windowSurface=document.querySelector('.window-surface');
+  const settingsSurface=dialog.querySelector('.settings-surface');
   dialog.showModal=()=>dialog.setAttribute('open','');
   dialog.close=()=>{
     dialog.removeAttribute('open');
@@ -1470,8 +1798,9 @@ test('Settings shares sidebar navigation and keeps the window controls available
   window.reel.windowControl=async action=>{actions.push(action);return {maximized:true};};
 
   opener.click();
-  assert.equal(windowControls.parentElement,dialog);
-  assert.equal(windowDrag.parentElement,dialog);
+  assert.equal(windowControls.parentElement,settingsSurface);
+  assert.equal(windowDrag.parentElement,settingsSurface);
+  assert.equal(windowFrame.parentElement,dialog);
   assert.equal(dialog.querySelector('.sidebar .nav.active').id,'settings-library-link');
   document.getElementById('settings-developer-link').click();
   assert.equal(dialog.querySelector('.sidebar .nav.active').id,'settings-developer-link');
@@ -1484,8 +1813,9 @@ test('Settings shares sidebar navigation and keeps the window controls available
 
   document.getElementById('settings-close').click();
   assert.equal(dialog.open,false);
-  assert.equal(windowControls.parentElement,document.body);
-  assert.equal(windowDrag.parentElement,document.body);
+  assert.equal(windowControls.parentElement,windowSurface);
+  assert.equal(windowDrag.parentElement,windowSurface);
+  assert.equal(windowFrame.parentElement,document.body);
   assert.equal(document.activeElement,opener);
 });
 
@@ -1897,6 +2227,10 @@ test('song titles open their lyrics on right-button release and show actions on 
     current,queue:['one','two'],index:current==='one'?0:1,position:12,duration:90,paused:false,idle:false,volume:60,
   });
   tick('one');
+  await flush();
+  assert.equal(get('lyrics-lines').textContent,'Lyrics for one');
+  assert.equal(get('lyrics-playback').hidden,true);
+  assert.equal(window.location.hash,'');
   rightClick(window,document.querySelector('.album-open'));
   const title=id=>document.querySelector('[data-media-id="'+id+'"] .track-title');
   rightClick(window,title('two'));
@@ -1915,7 +2249,8 @@ test('song titles open their lyrics on right-button release and show actions on 
   title('one').dispatchEvent(new window.MouseEvent('pointerdown',{button:2,bubbles:true}));
   hold();
   title('one').dispatchEvent(new window.MouseEvent('pointerup',{button:2,bubbles:true}));
-  assert.equal(get('lyrics-panel').hidden,true);
+  assert.equal(get('lyrics-panel').hidden,false);
+  assert.equal(get('lyrics-lines').textContent,'Lyrics for one');
   const actions=[...document.querySelectorAll('[role="menuitem"]')];
   assert.deepEqual(actions.map(button=>button.textContent),['Open lyrics','Edit tags…']);
   actions[0].click();
@@ -1923,9 +2258,8 @@ test('song titles open their lyrics on right-button release and show actions on 
   assert.equal(get('lyrics-track').textContent,'First');
   assert.equal(get('lyrics-play').disabled,false);
 
-  get('queue-toggle').click();
   rightClick(window,document.querySelectorAll('.queue-item')[1]);
-  assert.equal(get('queue-panel').hidden,true);
+  assert.equal(get('queue-panel').hidden,false);
   assert.equal(get('lyrics-track').textContent,'Second');
   rightClick(window,get('now-title'));
   assert.equal(get('lyrics-track').textContent,'First');
@@ -1940,14 +2274,14 @@ test('song titles open their lyrics on right-button release and show actions on 
 
 test('Developer font preference switches immediately, persists and restores without replacing the library',async t=>{
   const f=await albumFixture(t,[song('a','First')]);
-  const select=f.document.querySelector('#developer-interface-font'),cover=f.document.querySelector('.album-open');
+  const select=f.document.querySelector('#theme-interface-font'),cover=f.document.querySelector('.album-open');
   assert.equal(select.closest('section').id,'settings-developer');assert.equal(select.value,'inter');
   select.value='sf-pro';select.dispatchEvent(new f.window.Event('change'));await f.flush();
   assert.equal(f.document.documentElement.dataset.interfaceFont,'sf-pro');
   assert.equal(f.window.localStorage.getItem('mumedia.developer.interfaceFont'),'sf-pro');
   assert.equal(f.document.querySelector('.album-open'),cover);assert.equal(f.played.length,0);
   const restored=await albumFixture(t,[],{font:f.window.localStorage.getItem('mumedia.developer.interfaceFont')});
-  assert.equal(restored.document.querySelector('#developer-interface-font').value,'sf-pro');
+  assert.equal(restored.document.querySelector('#theme-interface-font').value,'sf-pro');
   assert.equal(restored.document.documentElement.dataset.interfaceFont,'sf-pro');
   select.value='inter';select.dispatchEvent(new f.window.Event('change'));await f.flush();
   assert.equal(f.document.documentElement.dataset.interfaceFont,'inter');

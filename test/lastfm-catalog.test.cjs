@@ -6,6 +6,7 @@ const path = require('node:path');
 const { DatabaseSync } = require('node:sqlite');
 const { lastFmIdentity } = require('../src/lastfm-identity.cjs');
 const { readAlbumObservations, saveDefaultEditions, saveLastFmCatalog } = require('../src/lastfm-catalog.cjs');
+const { ensureCatalogArtists, importArtistBandcampLinks } = require('../src/catalog-artists.cjs');
 const { chooseDefaultEditions, defaultEditionFor, resolveDefaultEditions } = require('../src/musicbrainz-editions.cjs');
 
 test('builds Last.fm links from original names and prefers a valid supplied track URL', () => {
@@ -52,6 +53,127 @@ test('stores album IDs alongside matches and drops associations when a rerun is 
   } finally {
     reopened.close();
   }
+});
+
+test('backfills artist entities and all credited albums from a legacy catalog without merging names', t => {
+  const directory = mkdtempSync(path.join(tmpdir(), 'mediation-artists-'));
+  t.after(() => rmSync(directory, { recursive: true, force: true }));
+  const file = path.join(directory, 'catalog.sqlite');
+  const a = { mbid: 'artist-a', name: 'A pseudonym', canonicalName: 'Same name', joinPhrase: ' & ' };
+  const b = { mbid: 'artist-b', name: 'Same name', canonicalName: 'Same name', joinPhrase: '' };
+  const singer = { mbid: 'singer', name: 'Guest singer' };
+  const inputs = ['Track', 'Track (alias)', 'Another album'].map(title => ({
+    artist: singer.name, album: title === 'Another album' ? 'Second album' : 'First album', title,
+  }));
+  const result = (mbid, name, credit) => ({
+    artist: { match: singer }, album: { match: { mbid, name, credit } },
+    track: { match: { mbid: 'recording', credit: [singer] } }, conflicts: [],
+  });
+  saveLastFmCatalog(file, inputs, [
+    result('first', 'First album', [a, b]), result('first', 'First album', [a, b]),
+    result('second', 'Second album', [a]),
+  ]);
+  const legacy = new DatabaseSync(file);
+  const original = legacy.prepare('SELECT * FROM lastfm_matches ORDER BY source_key').all();
+  legacy.exec('DROP VIEW artist_albums; DROP TABLE artist_album_credits; DROP TABLE artists; DROP TABLE release_groups;');
+  legacy.close();
+
+  ensureCatalogArtists(file);
+  ensureCatalogArtists(file);
+  const db = new DatabaseSync(file, { readOnly: true });
+  try {
+    assert.deepEqual(db.prepare('SELECT * FROM lastfm_matches ORDER BY source_key').all(), original);
+    assert.deepEqual(db.prepare('SELECT mbid,name FROM artists ORDER BY mbid').all().map(row => Object.values(row)), [
+      ['artist-a', 'Same name'], ['artist-b', 'Same name'], ['singer', 'Guest singer'],
+    ]);
+    assert.deepEqual(db.prepare('SELECT * FROM artist_albums ORDER BY artist_mbid,release_group_mbid').all()
+      .map(row => Object.values(row)), [
+      ['artist-a', 'first'], ['artist-a', 'second'], ['artist-b', 'first'], ['singer', 'first'], ['singer', 'second'],
+    ]);
+    assert.deepEqual(db.prepare(`
+      SELECT DISTINCT r.name FROM artists a JOIN artist_albums x ON x.artist_mbid=a.mbid
+      JOIN release_groups r ON r.mbid=x.release_group_mbid WHERE a.mbid='artist-a' ORDER BY r.name
+    `).all().map(row => row.name), ['First album', 'Second album']);
+    assert.deepEqual(Object.values(db.prepare(`
+      SELECT credited_name, join_phrase FROM artist_album_credits
+      WHERE artist_mbid='artist-a' AND credit_type='album' LIMIT 1
+    `).get()), ['A pseudonym', ' & ']);
+    assert.deepEqual(db.prepare('PRAGMA foreign_key_check').all(), []);
+  } finally { db.close(); }
+});
+
+test('artist album links follow rematches, retain other sources, and exclude conflicting performers', t => {
+  const directory = mkdtempSync(path.join(tmpdir(), 'mediation-artists-'));
+  t.after(() => rmSync(directory, { recursive: true, force: true }));
+  const file = path.join(directory, 'catalog.sqlite');
+  const a = { mbid: 'a', name: 'Artist A' }, b = { mbid: 'b', name: 'Artist B' };
+  const inputs = ['One', 'Two'].map(title => ({ title, artist: a.name, album: 'Album A' }));
+  const result = (artist, album) => ({
+    artist: { match: artist }, album: { match: { mbid: album, name: album, credit: [artist] } },
+    track: { match: { mbid: 'recording', credit: [artist] } }, conflicts: [],
+  });
+  const links = () => {
+    const db = new DatabaseSync(file, { readOnly: true });
+    try {
+      assert.deepEqual(db.prepare('PRAGMA foreign_key_check').all(), []);
+      return db.prepare('SELECT * FROM artist_albums ORDER BY artist_mbid,release_group_mbid').all()
+        .map(row => Object.values(row));
+    } finally { db.close(); }
+  };
+  saveLastFmCatalog(file, inputs, [result(a, 'album-a'), result(a, 'album-a')]);
+  saveLastFmCatalog(file, [inputs[0]], [result(b, 'album-b')]);
+  assert.deepEqual(links(), [['a', 'album-a'], ['b', 'album-b']]);
+  saveLastFmCatalog(file, [inputs[1]], [{ ...result(a, 'album-a'), album: { match: null } }]);
+  assert.deepEqual(links(), [['b', 'album-b']]);
+  const conflict = { ...result(a, 'album-c'), track: { match: { credit: [b] } }, conflicts: [{ type: 'album' }] };
+  saveLastFmCatalog(file, [inputs[1]], [conflict]);
+  assert.deepEqual(links(), [['a', 'album-c'], ['b', 'album-b']]);
+
+  assert.throws(() => saveLastFmCatalog(file, [inputs[0]], [{
+    ...result(a, 'partial-album'), album: { match: { mbid: 'partial-album', credit: {} } },
+  }]));
+  assert.deepEqual(links(), [['a', 'album-c'], ['b', 'album-b']], 'a failed update rolls back matches and relationships together');
+});
+
+test('artist Bandcamp imports keep multiple links, refresh missing links, and roll back failed batches', async t => {
+  const directory = mkdtempSync(path.join(tmpdir(), 'mediation-artist-links-'));
+  t.after(() => rmSync(directory, { recursive: true, force: true }));
+  const file = path.join(directory, 'catalog.sqlite');
+  const inputs = ['a', 'b'].map(id => ({ artist: id, album: id, title: id }));
+  saveLastFmCatalog(file, inputs, inputs.map(input => {
+    const artist = { mbid: input.artist, name: input.artist };
+    return { artist: { match: artist }, album: { match: { mbid: input.album, credit: [artist] } },
+      track: { match: null }, conflicts: [] };
+  }));
+  const readLinks = () => {
+    const db = new DatabaseSync(file, { readOnly: true });
+    try {
+      assert.deepEqual(db.prepare('PRAGMA foreign_key_check').all(), []);
+      return db.prepare('SELECT * FROM artist_bandcamp_links ORDER BY artist_mbid,url').all()
+        .map(row => Object.values(row));
+    } finally { db.close(); }
+  };
+  let response = [{ artistMbid: 'a', urls: ['https://first.bandcamp.com', 'https://second.bandcamp.com/', 'https://first.bandcamp.com/'] },
+    { artistMbid: 'b', urls: [] }];
+  const catalog = { artistBandcampLinks: async ids => {
+    assert.deepEqual(ids, ['a', 'b']);
+    return response;
+  } };
+  const expected = [['a', 'https://first.bandcamp.com/'], ['a', 'https://second.bandcamp.com/']];
+  assert.deepEqual(Object.values(await importArtistBandcampLinks(file, catalog)), [2, 1, 2]);
+  assert.deepEqual(readLinks(), expected);
+  await importArtistBandcampLinks(file, catalog);
+  assert.deepEqual(readLinks(), expected, 'rerunning does not duplicate relationships');
+
+  response = [{ artistMbid: 'a', urls: [] }];
+  await assert.rejects(importArtistBandcampLinks(file, catalog), /incomplete/);
+  assert.deepEqual(readLinks(), expected);
+  response = [{ artistMbid: 'a', urls: [] }, { artistMbid: 'b', urls: ['https://bandcamp.com.attacker.test/'] }];
+  await assert.rejects(importArtistBandcampLinks(file, catalog), /invalid Bandcamp URL/);
+  assert.deepEqual(readLinks(), expected, 'invalid results cannot erase an earlier artist in the same batch');
+  response = [{ artistMbid: 'a', urls: [] }, { artistMbid: 'b', urls: ['https://third.bandcamp.com/'] }];
+  await importArtistBandcampLinks(file, catalog);
+  assert.deepEqual(readLinks(), [['b', 'https://third.bandcamp.com/']]);
 });
 
 test('chooses the first digital edition and uses geography and album context for ties', () => {

@@ -233,6 +233,31 @@ for(const misaligned of [false,true]){
   });
 }
 
+test('love and unlove send signed track updates in order independently of scrobbling',async t=>{
+  const {createLastFmAccount}=require('../src/lastfm.cjs');
+  const {data:directory}=fixture(t);
+  const credentials={apiKey:'a'.repeat(32),secret:'b'.repeat(32),session:{name:'listener',key:'session-key'},scrobbling:false};
+  fs.writeFileSync(path.join(directory,'lastfm-account.bin'),safeStorage.encryptString(JSON.stringify(credentials)));
+  const methods=[];
+  const account=createLastFmAccount({directory,safeStorage,backend:{call:async()=>({})},changed:()=>{},
+    fetch:async(url,options)=>{
+      assert.equal(options.method,'POST');
+      assert.equal(url.search,'');
+      const {api_sig,format,...params}=Object.fromEntries(options.body);
+      assert.equal(params.artist,'A+B');
+      assert.equal(params.track,'Stars & Sky');
+      assert.equal(params.sk,credentials.session.key);
+      const payload=Object.keys(params).sort().map(k=>k+params[k]).join('')+credentials.secret;
+      assert.equal(api_sig,createHash('md5').update(payload).digest('hex'));
+      methods.push(params.method);
+      return Response.json({});
+    }});
+  t.after(()=>account.close());
+  const item={kind:'music',tags:{title:'Stars & Sky',artist:'A+B'}};
+  await Promise.all([account.setLoved(item,true),account.setLoved(item,false)]);
+  assert.deepEqual(methods,['track.love','track.unlove']);
+});
+
 test('scrobbling counts playback, signs writes and retries saved listens after restart',async t=>{
   const {createLastFmAccount}=require('../src/lastfm.cjs');
   const {data:directory}=fixture(t);

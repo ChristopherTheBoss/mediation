@@ -20,7 +20,8 @@ function fixture(t,{reduced=false,timeScale=1,frameLoop=false}={}){
   window.eval(fs.readFileSync(path.join(__dirname,'../node_modules/animejs/dist/bundles/anime.umd.min.js'),'utf8'));
   // Use the real animation engine, but advance its timeline deterministically.
   window.anime.engine.useDefaultMainLoop=frameLoop;
-  window.eval(fs.readFileSync(path.join(__dirname,'../src/play-pause.js'),'utf8').replace('const PLAY_PAUSE_TIME_SCALE=1;','const PLAY_PAUSE_TIME_SCALE='+timeScale+';'));
+  window.document.documentElement.toggleAttribute('data-inspect-play-pause',timeScale===10);
+  window.eval(fs.readFileSync(path.join(__dirname,'../src/play-pause.js'),'utf8'));
   const icon=window.createPlayPauseIcon(button);
   t.after(()=>{icon.destroy();window.close();});
   return {icon,button,window,

@@ -1,6 +1,7 @@
 const { DatabaseSync } = require('node:sqlite');
 const { randomUUID } = require('node:crypto');
 const { lastFmIdentity, lastFmTrackUrl } = require('./lastfm-identity.cjs');
+const { synchronizeCatalogArtists } = require('./catalog-artists.cjs');
 
 function readLastFmInputs(file) {
   const db = new DatabaseSync(file, { readOnly: true });
@@ -49,6 +50,7 @@ function saveLastFmCatalog(file, inputs, matches) {
   try {
     db.exec(`
       PRAGMA busy_timeout=5000;
+      PRAGMA foreign_keys=ON;
       BEGIN IMMEDIATE;
       CREATE TABLE IF NOT EXISTS lastfm_matches (
         source_key TEXT PRIMARY KEY,
@@ -81,17 +83,20 @@ function saveLastFmCatalog(file, inputs, matches) {
         release_track_mbid=excluded.release_track_mbid,
         match_result=excluded.match_result
     `);
+    const sourceKeys = [];
     for (const [index, input] of inputs.entries()) {
       const result = matches[index];
       const identity = lastFmIdentity(input);
       const [artist, album, title] = [input.artist, input.album, input.title]
         .map(value => typeof value === 'string' ? value : '');
       const sourceKey = lastFmSourceKey(input, identity.albumId);
+      sourceKeys.push(sourceKey);
       const releaseGroup = result.album.match?.mbid ?? null;
       save.run(sourceKey, artist, album, title, identity.albumId, lastFmTrackUrl(input.lastfmTrackUrl),
         result.artist.match?.mbid ?? null, releaseGroup, result.track.match?.mbid ?? null,
         result.track.match?.trackMbid ?? null, JSON.stringify(result));
     }
+    synchronizeCatalogArtists(db, sourceKeys);
     if (inputs.length) changePlaytimeRevision(db);
     db.exec('COMMIT;');
   } finally {

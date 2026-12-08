@@ -47,3 +47,11 @@ Limitations and proposed fixes in software µmedia depends on. Track local appli
 - **Current behavior** Blink's parser expects the function to end after the second color. A third color invalidates the whole `background` declaration when the mix is used inside one layer of a layered gradient. [Blink parser](https://github.com/chromium/chromium/blob/main/third_party/blink/renderer/core/css/properties/css_parsing_utils.cc#L2064)
 - **Desired support** Implement the multi-color syntax in the CSS Color 5 draft. In Mediation, an equal mix of the sidebar, library, and player colors can supply the center of a radial gradient over a conic gradient. Nested two-color mixes can supply the same weighting in the meantime. [CSS Color 5 draft](https://www.w3.org/TR/css-color-5/#color-mix)
 - **Performance question** Repeatedly mixing many changing colors could add cost. Profile static and animated inputs separately, comparing a precomputed color, nested two-color mixes, and a native multi-color mix when available. Measure style recalculation and paint separately. The cost in Mediation and the reason for Blink's current limit are unverified.
+
+## U006 — Subscribe to Windows copy jobs by destination folder
+
+- **Recorded** 2026-12-03
+- **Upstream** Microsoft Windows Shell
+- **Status** Local API proposal. See [tooling issue T009](tooling-issues.md#t009--monitor-explorer-imports-by-destination).
+- **Current behavior** Subscribing to Shell copy progress requires access to the operation object. A directory watcher can see arriving files but cannot tell when Explorer has finished the batch. [IFileOperationProgressSink](https://learn.microsoft.com/en-us/windows/win32/api/shobjidl_core/nn-shobjidl_core-ifileoperationprogresssink)
+- **Desired support** Let apps subscribe to active and future copy jobs targeting a directory or its descendants, including jobs initiated by Explorer. Provide a stable job ID, progress totals when known, per-file completion, pauses, failures, cancellation and final completion. Limit notifications to destinations the subscriber can access.

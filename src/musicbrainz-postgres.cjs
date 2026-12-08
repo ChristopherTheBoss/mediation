@@ -332,6 +332,36 @@ const editionsSql = `
   ) result;
 `;
 
+const artistBandcampLinksSql = `
+  requested AS (
+    SELECT DISTINCT jsonb_array_elements_text(value->'artistMbids')::uuid AS mbid FROM input
+  ),
+  resolved AS (
+    SELECT r.mbid, a.id FROM requested r JOIN artist a ON a.gid=r.mbid
+    UNION
+    SELECT r.mbid, a.new_id FROM requested r JOIN artist_gid_redirect a ON a.gid=r.mbid
+  )
+  SELECT coalesce(jsonb_agg(result ORDER BY result."artistMbid"), '[]'::jsonb)
+  FROM (
+    SELECT r.mbid AS "artistMbid",
+      coalesce(jsonb_agg(DISTINCT u.url ORDER BY u.url) FILTER (WHERE u.url IS NOT NULL), '[]'::jsonb) AS urls
+    FROM requested r LEFT JOIN resolved a ON a.mbid=r.mbid
+    LEFT JOIN l_artist_url rel ON rel.entity0=a.id
+    LEFT JOIN url u ON u.id=rel.entity1
+      AND u.url ~ '^https?://([A-Za-z0-9-]+[.])?bandcamp[.]com([/?#]|$)'
+    GROUP BY r.mbid
+  ) result;
+`;
+
+const bandcampAlbumSql = `
+  groups AS (${idsFor('release_group', 'albumMbid')})
+  SELECT coalesce(jsonb_agg(DISTINCT u.url ORDER BY u.url), '[]'::jsonb)
+  FROM groups g
+  JOIN l_release_group_url rel ON rel.entity0=g.id
+  JOIN url u ON u.id=rel.entity1
+  WHERE u.url ~ '^https?://[A-Za-z0-9-]+[.]bandcamp[.]com/album/[^/?#]+';
+`;
+
 const spotifyAlbumsSql = `
   albums AS (
     SELECT (item->>'albumMbid')::uuid AS album, (item->>'releaseMbid')::uuid AS release
@@ -376,11 +406,11 @@ function psqlCommand(directory) {
   };
 }
 
-function queryWithPsql(directory, sql) {
+function queryWithPsql(directory, sql, timeout = 35000) {
   const { args, options } = psqlCommand(directory);
   return new Promise((resolve, reject) => {
     const child = execFile('pwsh.exe', args, {
-      ...options, encoding: 'utf8', timeout: 35000, maxBuffer: 16 * 1024 * 1024,
+      ...options, encoding: 'utf8', timeout, maxBuffer: 16 * 1024 * 1024,
     }, (error, stdout, stderr) => {
       if (error) {
         reject(new Error('MusicBrainz PostgreSQL query failed. ' + (stderr.trim() || error.message)));
@@ -463,6 +493,8 @@ function createMusicBrainzCatalog(directory, { persistent = false } = {}) {
     albums: context => query(albumSql, context),
     tracks: context => query(trackSql, context),
     editions: observations => query(editionsSql, { observations, names: [] }),
+    bandcampAlbum: albumMbid => query(bandcampAlbumSql, { albumMbid, names: [] }),
+    artistBandcampLinks: artistMbids => query(artistBandcampLinksSql, { artistMbids, names: [] }),
     spotifyAlbums: editions => query(spotifyAlbumsSql, { editions, names: [] }),
     close: () => connection?.close(),
     async albumTracks(context) {
@@ -473,4 +505,9 @@ function createMusicBrainzCatalog(directory, { persistent = false } = {}) {
   };
 }
 
-module.exports = { createMusicBrainzCatalog };
+const defaultMusicBrainzDirectory = () => process.env.MUMEDIA_MUSICBRAINZ_DIR || 'C:/mediation/music';
+function probeMusicBrainz(directory) {
+  return queryWithPsql(directory, "SELECT json_build_array(to_regclass('musicbrainz.artist') IS NOT NULL AND to_regclass('musicbrainz.recording') IS NOT NULL);", 6000)
+    .then(rows => rows[0] === true);
+}
+module.exports = { createMusicBrainzCatalog, defaultMusicBrainzDirectory, probeMusicBrainz };

@@ -78,6 +78,7 @@ function createLastFmAccount({directory,safeStorage,openExternal,backend,changed
   let credentials=null,approval=null,history=null,progress=null,importController=null,importKind=null,operation=null,message='';
   let closing=false;
   let listen=null,nowPlaying=null,submission=null,retry=null,scrobbleMessage='',sessionRejected=false;
+  let loveWrites=Promise.resolve();
 
   function storageAvailable(){
     return safeStorage.isEncryptionAvailable()
@@ -134,7 +135,7 @@ function createLastFmAccount({directory,safeStorage,openExternal,backend,changed
       error.retryable=!response||response.status===429||response.status>=500;
       throw error;
     }
-    if(data?.error||!response.ok){
+    if((data?.error && data.error!=='0')||!response.ok){
       const code=Number(data?.error);
       const messages={
         10:'Last.fm rejected the API key. Check the saved credentials.',
@@ -145,6 +146,15 @@ function createLastFmAccount({directory,safeStorage,openExternal,backend,changed
         29:'Last.fm rate limit reached. Try importing again in a moment.',
       };
       const error=new Error(messages[code]||'Last.fm returned an error. Try again.');
+      if(method==='track.love'||method==='track.unlove'){
+        let detail=String(data?.message||'').trim();
+        for(const secret of [query.sk,query.api_key,query.api_sig,credentials?.secret]){
+          if(secret)detail=detail.replaceAll(secret,'[redacted]');
+        }
+        const hint=code===9?'Reconnect Last.fm in Accounts.':messages[code];
+        error.message=[`Last.fm ${method} failed (HTTP ${response.status}${code?', code '+code:''}).`,
+          detail.slice(0,240),hint].filter(Boolean).join(' ');
+      }
       error.lastFmCode=code;
       error.retryable=[11,16,29].includes(code)||(!code&&(response.status===429||response.status>=500));
       throw error;
@@ -535,6 +545,21 @@ function createLastFmAccount({directory,safeStorage,openExternal,backend,changed
   return {
     status,
     lovedTracks,
+    setLoved(item,loved){
+      const session=credentials?.session;
+      if(!session?.key)return Promise.resolve(false);
+      const track=item?.tags?.title?.trim(),artist=item?.tags?.artist?.trim();
+      if(item?.kind!=='music'||!track||!artist||typeof loved!=='boolean')
+        return Promise.reject(new Error('Last.fm needs a music track with title and artist tags.'));
+      // Preserve click order even when a love request is still in flight.
+      const write=loveWrites.then(async()=>{
+        if(closing||credentials?.session?.key!==session.key)throw new Error('Last.fm session changed.');
+        await request(loved?'track.love':'track.unlove',{track,artist,sk:session.key},true,undefined,true);
+        return true;
+      });
+      loveWrites=write.catch(()=>{});
+      return write;
+    },
     syncLoved:action(startLovedImport),
     account:()=>credentials?.session?.name??null,
     configure:action((apiKey,secret)=>{

@@ -38,7 +38,22 @@ constexpr auto fadeOutDuration = 400ms;
 constexpr UINT_PTR fadeTimer = 1;
 constexpr UINT_PTR hoverTimer = 2;
 constexpr UINT refreshHover = WM_APP + 1;
+constexpr UINT rendererLeave = WM_APP + 2;
 using Clock = std::chrono::steady_clock;
+
+// Match the CSS window surface, including its squircle corners. Coordinates
+// are relative to the native client, whose outer pixels contain the shadow.
+bool insideFrame(POINT p, RECT client, double scale, bool maximized) {
+    // Count the 2px resize band around the 18px frame as inside.
+    // Only the outer 25px shadow gutter clears the blur.
+    const double gutter = maximized ? 0 : 25 * scale;
+    const double radius = maximized ? 0 : (18 + 2) * scale;
+    const double x = std::min(p.x + .5 - client.left, client.right - p.x - .5) - gutter;
+    const double y = std::min(p.y + .5 - client.top, client.bottom - p.y - .5) - gutter;
+    if (x < 0 || y < 0) return false;
+    if (x >= radius || y >= radius) return true;
+    return std::pow(1 - x / radius, 4) + std::pow(1 - y / radius, 4) <= 1;
+}
 
 bool mouseButtonPressed(LPARAM input) {
     RAWINPUT data{};
@@ -198,11 +213,16 @@ int runDemo(HINSTANCE instance, bool checkOnly, HWND behind) {
     auto blurAnimation = rampTo(finalBlur, compositor.CreateCubicBezierEasingFunction({0, 0}, {0.58f, 1}));
     auto tintAnimation = rampTo(finalTintOpacity, compositor.CreateLinearEasingFunction());
 
+    const wchar_t* initialZoom = _wgetenv(L"MEDIATION_BLUR_ZOOM");
+    double zoom = initialZoom ? std::max(.01, _wtof(initialZoom)) : 1;
     auto pointerOverOwner = [&] {
         POINT cursor{};
         if (IsIconic(behind) || !GetCursorPos(&cursor)) return false;
         const HWND hit = WindowFromPoint(cursor);
-        return hit && GetAncestor(hit, GA_ROOT) == behind;
+        RECT client{};
+        return hit && GetAncestor(hit, GA_ROOT) == behind &&
+            ScreenToClient(behind, &cursor) && GetClientRect(behind, &client) &&
+            insideFrame(cursor, client, zoom * GetDpiForWindow(behind) / 96., IsZoomed(behind));
     };
     bool shown = false;
     auto position = [&] {
@@ -341,7 +361,12 @@ int runDemo(HINSTANCE instance, bool checkOnly, HWND behind) {
                     if (message.lParam) DispatchMessageW(&message);
                     continue;
                 }
+                if (message.message == rendererLeave) {
+                    setHover(false, false, Clock::now());
+                    continue;
+                }
                 if (message.message == refreshHover) {
+                    if (message.wParam) zoom = message.wParam / 1000.;
                     updateHover();
                     if (inside && shown && fadeTo == 1.0f) position();
                     continue;
@@ -382,6 +407,18 @@ int runDemo(HINSTANCE instance, bool checkOnly, HWND behind) {
 
 int WINAPI wWinMain(HINSTANCE instance, HINSTANCE, PWSTR commandLine, int) {
     std::wstring_view args = commandLine;
+    if (args == L"--check-frame") {
+        const RECT client{0, 0, 640, 480};
+        return !(insideFrame({27, 240}, client, 1, false) &&
+            insideFrame({25, 240}, client, 1, false) &&
+            !insideFrame({24, 240}, client, 1, false) &&
+            insideFrame({614, 240}, client, 1, false) &&
+            !insideFrame({615, 240}, client, 1, false) &&
+            !insideFrame({27, 27}, client, 1, false) &&
+            !insideFrame({36, 240}, client, 1.5, false) &&
+            insideFrame({37, 240}, client, 1.5, false) &&
+            insideFrame({0, 0}, client, 1, true));
+    }
     const bool checkOnly = args == L"--check" || args.substr(0, 8) == L"--check ";
     if (checkOnly) args.remove_prefix(args.size() == 7 ? 7 : 8);
     HWND behind = nullptr;

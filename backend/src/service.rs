@@ -25,6 +25,11 @@ struct Folders {
     folders: Vec<String>,
 }
 #[derive(Deserialize)]
+struct ImportFile {
+    source: PathBuf,
+    destination: PathBuf,
+}
+#[derive(Deserialize)]
 struct Folder {
     folder: String,
 }
@@ -217,6 +222,17 @@ impl Service {
                 )?)?)
             }
             "library.get" => Ok(serde_json::to_value(self.store.snapshot()?)?),
+            "library.preview" => {
+                let files: Vec<ImportFile> = serde_json::from_value(params)?;
+                let mut items = Vec::new();
+                for file in files {
+                    let metadata = file.source.metadata()?;
+                    if let Some(item) = scanner::preview_item(&file.source, &file.destination, &metadata) {
+                        items.push(item);
+                    }
+                }
+                Ok(serde_json::to_value(items)?)
+            }
             "library.scan" => self.scan(),
             "library.reconcile" => {
                 let input: Reconcile = serde_json::from_value(params)?;

@@ -57,3 +57,18 @@ Editor problems, desired workflows, workarounds, and external reports. Keep thes
 - **Desired behavior:** Provide `Integer.random(min?, max?)` to generate a uniformly distributed random integer with optional lower and upper bounds. Both bounds are inclusive.
 - **Coin toss:** `Boolean.random()` returns `false` or `true` with equal probability.
 - **Open questions:** Define the default bounds for `Integer.random()` and how it interprets a single argument.
+
+## T008 — Declarative CSS transitions for grid reflow
+
+- **Recorded:** 2026-11-16
+- **Status:** Feature proposal.
+- **Desired behavior:** Let CSS transition items between the slots assigned by Grid when a resize changes the column count. Support transition timing, easing, and stagger by destination row. Let a new resize update the destination while an in-progress fade continues.
+- **Mediation example:** Fade affected covers out together, reposition them together while invisible, then stagger their reappearance from top to bottom with overlapping fade-ins.
+- **Proposed workaround:** Use `subgrid` for the rows and trigger the reflow manually while the affected covers are invisible. CSS handles item placement on the shared tracks.
+- **Standards context:** The CSS Working Group discussed this in [Grid Item Position Transitions #6736](https://github.com/w3c/csswg-drafts/issues/6736) and closed it, pointing to View Transitions. Evaluate whether that approach covers repeated, resize-driven reflows and destination-row staggering.
+
+## T009 — Monitor Explorer imports by destination
+
+- **Recorded** 2026-12-03
+- **Status** Feature proposal. See [Windows API proposal U006](upstream-issues.md#u006--subscribe-to-windows-copy-jobs-by-destination-folder).
+- **Mediation example** Group tracks from one Explorer copy into one tag review, even when transfers overlap or pause. Read tags as each file finishes and open the review when the job ends. Keep the inactivity timeout as a fallback for sources without job notifications.

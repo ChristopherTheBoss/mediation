@@ -1,5 +1,5 @@
 
-const {app,BrowserWindow,BaseWindow,ipcMain,dialog,Menu,shell,systemPreferences,protocol,nativeImage,powerMonitor,safeStorage}=require('electron');
+const {app,BrowserWindow,BaseWindow,ipcMain,dialog,Menu,shell,screen,systemPreferences,protocol,nativeImage,powerMonitor,safeStorage}=require('electron');
 const path=require('node:path');
 const {isWindows11}=require('./windows-version.cjs');
 const {createColorProfilePreference}=require('./color-profile.cjs');
@@ -9,9 +9,12 @@ const {VideoThumbnails}=require('./video-thumbnails.cjs');
 const {rememberPosition,playbackStartPosition}=require('./resume-position.cjs');
 const {mediaBoundary,mediaBreakDuration,createMediaBreak,MAX_MEDIA_BREAK_MS}=require('./media-break.cjs');
 const {createLastFmAccount}=require('./lastfm.cjs');
-const {lastFmTrackUrl}=require('./lastfm-identity.cjs');
+const {lastFmTrackUrl,lastFmIdentity}=require('./lastfm-identity.cjs');
 const {loadScrobbleLibrary,loadScrobbleAlbum,loadScrobbleCounts,startScrobbleBrowse,updateScrobblePlaytime}=require('./scrobble-library.cjs');
 const {createSpotifySearch}=require('./spotify-search.cjs');
+const {createBandcampSearch}=require('./bandcamp.cjs');
+const {createDatabaseTools}=require('./database-tools.cjs');
+const {createPlaylists}=require('./playlists.cjs');
 const {ScrobbleCovers}=require('./scrobble-covers.cjs');
 protocol.registerSchemesAsPrivileged([{scheme:'mumedia-art',privileges:{standard:true,secure:true}}]);
 const {WINDOWS_APP_ID,prepareShortcutLaunch,windowRelaunchDetails}=require('./windows-shortcut.cjs');
@@ -28,8 +31,10 @@ const colorProfile=createColorProfilePreference(dataDirectory,app.commandLine);
 const windowIcon=path.join(__dirname,'assets','mumedia.png');
 const {readDefaultAccentColor,dimAccentColor}=require('./window-accent.cjs');
 const {attachResizeBorder}=require('./resize-border.cjs');
+const {createWindowGeometry}=require('./window-geometry.cjs');
 const {LibraryBackend}=require('./backend.cjs');
 const {createLibraryMonitor}=require('./library-monitor.cjs');
+const {inferDestination,planImport,copyImportFile}=require('./drop-import.cjs');
 const {WaveformWorker}=require('./waveform-worker.cjs');
 const {AlbumPalettes}=require('./album-palettes.cjs');
 const appId=value=>typeof value==='string'&&/^[1-9]\d{0,9}$/.test(value)&&Number(value)<=4294967295?value:null;
@@ -50,7 +55,9 @@ let videoThumbnails;
 let waveforms;
 let albumPalettes;
 let libraryMonitor;
-let lastFm;
+let lastFm,steamAccount;
+let databaseTools;
+let playlists;
 let acceptedLibrarySequence=0;
 let win,video,mpv,state,items=[],queue=[],index=-1,last={},backend,backendSettings={},backendHasIndex=false,saveChain=Promise.resolve(),scanPromise;
 let playbackVolume=100;
@@ -60,17 +67,45 @@ let lyricsPitchTrack=null;
 let scrubSession=null;
 const scrubGainDb=20*Math.log10(0.5);
 let playRequest=0;
+// The native playlist contains the current entry and at most one successor.
+// mpv entry IDs distinguish repeated paths and events from a replaced queue.
+let playingEntry=null,upcoming=null;
+function forgetNativeQueue(){playingEntry=null;upcoming=null;}
+function syncNextSong(){
+  if(!mpv||!playingEntry||app.isQuitting)return;
+  const current=items.find(item=>item.id===queue[index]);
+  const next=items.find(item=>item.id===queue[index+1]);
+  const eligible=current?.kind==='music'&&next?.kind==='music'&&!scrubSession&&
+    !(mediaBreakDuration(backendSettings)>0&&mediaBoundary(current,next));
+  if(upcoming&&eligible&&upcoming.id===next.id&&upcoming.path===next.path)return;
+  if(upcoming){
+    // If mpv already crossed the boundary, let its START_FILE event claim it.
+    if(mpv.get('playlist-playing-pos')==='1')return;
+    mpv.command('playlist-remove',1);
+    upcoming=null;
+  }
+  if(!eligible)return;
+  mpv.command('loadfile',next.path,'append',-1,'start=0,vid=no');
+  upcoming={id:next.id,path:next.path,entry:mpv.get('playlist/1/id')};
+}
+function prepareNextSong(){
+  try{syncNextSong();}catch(error){send('notice','Could not prepare the next song: '+error.message);}
+}
 let restartRequested=false;
 const mediaBreak=createMediaBreak({advance:next=>playAt(next,{reason:'queue-ended'}),changed:()=>sendPlayback(),failure:message=>send('notice',message)});
-function send(channel,data){if(win && !win.isDestroyed()) win.webContents.send(channel,data);}
-function prepareLastFmApprovalWindow(){
+function send(channel,data){if(win && !win.isDestroyed() && !win.webContents.isCrashed?.()) win.webContents.send(channel,data);}
+let accountApprovalActive=false;
+function prepareAccountApprovalWindow(){
   if(app.isQuitting||!win||win.isDestroyed())return;
+  if(accountApprovalActive)throw new Error('Finish the current browser approval first.');
   const window=win;
   const windows=process.platform==='win32';
   const pinned=windows&&!window.isAlwaysOnTop();
   if(pinned)window.setAlwaysOnTop(true);
   if(windows&&!window.isMinimized())window.minimize();
+  accountApprovalActive=true;
   return restore=>{
+    accountApprovalActive=false;
     if(window.isDestroyed())return;
     const returning=restore&&!app.isQuitting;
     if(returning){
@@ -136,7 +171,7 @@ function finishScrub(position){
     }
   }finally{
     try{mpv.command('set','keep-open','no');}
-    finally{mpv.command('set','pause',paused?'yes':'no');}
+    finally{mpv.command('set','pause',paused?'yes':'no');prepareNextSong();}
   }
   sendPlayback();
 }
@@ -163,6 +198,7 @@ function updateScrub({phase,id,token,position,rate}={}){
   try{
     if(phase==='start'){
       mpv.command('set','keep-open','always');
+      prepareNextSong();
       mpv.command('set','pause','yes');
       mpv.command('set','volume-gain',scrubSession.gain+scrubGainDb);
       applyLyricsPitch();
@@ -212,15 +248,68 @@ function acceptLibrary(value){
   if(dll!==undefined)state.dll=dll;
   items=value.items.sort((a,b)=>a.title.localeCompare(b.title));
   backendSettings=value.settings;backendHasIndex=value.hasIndex;
+  prepareNextSong();
   return true;
 }
-function publishLibrary(value){
+function publishLibrary(value,watched=false){
   const accepted=acceptLibrary(value);
   if(value.artworkChanged)artwork?.clear();
   // A newer snapshot already contains these index changes; still deliver artwork invalidation.
   if(!accepted&&!value.artworkChanged)return snapshot();
   const result={...snapshot(),warnings:accepted?value.warnings||[]:[],...(value.artworkChanged?{artworkChanged:true}:{})};
+  if(watched)result.watched=true;
   send('library',result);return result;
+}
+let importJob=null,importStatus=null;
+function reportImport(status){
+  importStatus=status.finished?null:{...importStatus,...status};
+  send('drop-import',status);
+}
+async function importDestination(sources){
+  const folders=[...state.folders];
+  if(folders.length===1)return folders[0];
+  if(folders.length){
+    const inferred=await inferDestination(sources,folders,items);
+    if(inferred)return inferred;
+    const {response}=await dialog.showMessageBox(win,{
+      message:'Copy into which watched folder?',buttons:[...folders,'Cancel'],
+      cancelId:folders.length,noLink:true
+    });
+    return folders[response];
+  }
+  const choice=await dialog.showOpenDialog(win,{title:'Choose a folder to watch and import into',properties:['openDirectory','createDirectory']});
+  if(choice.canceled)return;
+  publishLibrary(await backend.call('folders.add',{folders:choice.filePaths}));
+  return choice.filePaths[0];
+}
+async function importDrop(sources){
+  const root=await importDestination(sources);
+  if(!root)return;
+  reportImport({message:'Reading the folder and its tags…'});
+  let copied=0,review=[];
+  try{
+    const {files,skipped}=await planImport(sources,root);
+    if(!files.length)throw new Error('No new files to copy. Existing files and links are skipped.');
+    const preview=await backend.call('library.preview',files,600000);
+    if(!preview.length)throw new Error('The drop contains no new supported media.');
+    review=preview.filter(item=>item.kind==='music');
+    reportImport({review,message:'Copying '+files.length+' files to '+root+'…'});
+    for(const file of files){
+      if(app.isQuitting)break;
+      await copyImportFile(file);
+      copied++;
+      reportImport({message:'Copied '+copied+' of '+files.length+' files.'});
+    }
+    reportImport({message:'Indexing the copied files…'});
+    const paths=[...new Set(files.map(file=>path.dirname(file.destination)))];
+    const scope=paths.length>2048?{paths:[],full:true}:{paths};
+    publishLibrary(await backend.call('library.reconcile',scope,600000));
+    const indexed=new Set(items.map(item=>item.id));
+    if(review.some(item=>!indexed.has(item.id)))throw new Error('Some tracks could not be indexed. Rescan the library.');
+    reportImport({finished:true,message:'Copied '+copied+' files.'+(skipped?' Skipped '+skipped+' existing files or links.':'')});
+  }catch(error){
+    reportImport({finished:true,failed:true,message:'Copied '+copied+' files. '+error.message});
+  }
 }
 let steamScanPromise;
 async function refreshGames({choose=false,prompt=false}={}){
@@ -292,11 +381,28 @@ function engine(){
   host.on('enter-full-screen',syncCursor);
   host.on('leave-full-screen',syncCursor);
   syncCursor();
-  mpv.on('file-loaded',file=>{
+  mpv.on('file-started',entry=>{
+    if(!upcoming||entry!==upcoming.entry)return;
+    playingEntry=entry;upcoming=null;
+    ++index;
+    mpv.command('playlist-remove',0); // discard the finished predecessor
     const item=items.find(item=>item.id===queue[index]);
-    if(file&&item&&path.normalize(file)===path.normalize(item.path))lastFm?.startPlayback(item);
+    if(item)video.setTitle('µmedia · '+item.title);
+    last={position:0,duration:0,idle:false,paused:false,volume:playbackVolume};
+    applyLyricsPitch();
+    // Extremely short files can finish before the JS event queue drains.
+    // In that case the ordinary EOF handler starts the following song.
+    if(mpv.get('playlist-playing-pos')==='0')prepareNextSong();
+    sendPlayback({engine:true});
   });
+  mpv.on('file-loaded',entry=>{
+    if(entry!==playingEntry)return;
+    const item=items.find(item=>item.id===queue[index]);
+    if(item)lastFm?.startPlayback(item);
+  });
+  mpv.on('audio-peaks',levels=>send('audio-peaks',levels));
   mpv.on('state',s=>{
+    player.setPeakMeterActive(!s.idle&&!s.paused&&!win.isDestroyed()&&win.isVisible()&&!win.isMinimized());
     lastFm?.observePlayback({...s,seeking:!!scrubSession||player.get('seeking')==='yes'},playbackRate);
     if(scrubSession){
       if(!s.idle)return;
@@ -305,11 +411,20 @@ function engine(){
     last=s;if(s.idle)clearLyricLoop();sendPlayback();
   });
   mpv.on('failure',message=>send('notice',message));
-  mpv.on('ended',()=>{
+  mpv.on('ended',entry=>{
+    if(entry!==playingEntry)return;
+    player.pauseFade?.restore();
     lastFm?.startPlayback(null);
     if(scrubSession){finishScrub();return;}
     clearLyricLoop();
     const id=queue[index];if(id){state.positions[id]=0;if(state.positionSavedAt)delete state.positionSavedAt[id];}
+    playingEntry=null;
+    if(upcoming){
+      // Audio is already queued in mpv. Save off the playback path; START_FILE
+      // advances the UI once, without issuing another load or a pause ramp.
+      void saveForPlayback();
+      return;
+    }
     last={...last,idle:true};
     if(index+1<queue.length){
       const boundary=mediaBoundary(items.find(item=>item.id===id),items.find(item=>item.id===queue[index+1]));
@@ -320,6 +435,7 @@ function engine(){
 }
 async function playAt(next,{fullscreen=false,reason='selected',startAt}={}){
   cancelScrub();
+  forgetNativeQueue();
   const request=++playRequest;mediaBreak.cancel();
   const item=items.find(x=>x.id===queue[next]);
   if(!item || item.kind==='game') throw new Error('This file is no longer in the library. Rescan your folders.');
@@ -335,10 +451,12 @@ async function playAt(next,{fullscreen=false,reason='selected',startAt}={}){
     if(startFullscreen)mpv.command('set','pause','yes');
     lastFm?.startPlayback(null);
     mpv.command('loadfile',item.path,'replace',-1,'start='+resume+',vid='+(item.kind==='video'?'auto':'no'));
+    playingEntry=mpv.get('playlist/0/id');
     index=next;last={position:resume,duration:0,idle:false,paused:startFullscreen,volume:playbackVolume};
     mpv.command('set','speed',playbackRate);
     applyLyricsPitch();
     mpv.command('set','pause',startFullscreen?'yes':'no');
+    prepareNextSong();
     sendPlayback({engine:true});
   };
   if(startFullscreen){
@@ -356,7 +474,7 @@ app.whenReady().then(async()=>{
     backend=new LibraryBackend(app.getPath('userData'),{watchFolders:process.platform==='win32',autoRestart:true,powerMonitor});
     libraryMonitor=createLibraryMonitor({
       reconcile:params=>backend.call('library.reconcile',params),
-      publish:publishLibrary,
+      publish:value=>publishLibrary(value,true),
       notice:message=>send('notice',message),
     });
     backend.on('library-change',change=>libraryMonitor.changed(change));
@@ -377,7 +495,22 @@ app.whenReady().then(async()=>{
     scrobbleBrowse=null;
   }
   const spotifySearch=createSpotifySearch({directory:dataDirectory,safeStorage,openExternal:uri=>shell.openExternal(uri)});
+  const bandcampSearch=createBandcampSearch({openExternal:url=>shell.openExternal(url)});
   const scrobbleArtwork=new ScrobbleCovers(dataDirectory,{nativeImage});
+  function scrobbleLibraryChanged(reason){
+    scrobbleLibraryRevision++;
+    closeScrobbleBrowse();
+    scrobbleArtwork.cancelPrefetch();
+    if(reason==='account'){scrobbleCovers.clear();scrobbleAlbums.clear();send('lastfm-loved-changed');}
+    send('scrobble-library-changed',reason??'history');
+  }
+  databaseTools=createDatabaseTools({
+    directory:dataDirectory,
+    changed:job=>send('database-job',job),
+    catalogChanged:()=>scrobbleLibraryChanged('catalog'),
+  });
+  handle('developer:databases',()=>databaseTools.status());
+  handle('developer:database-run',(id,action)=>databaseTools.start(id,action));
   protocol.handle('mumedia-art',request=>{
     const url=new URL(request.url);
     if(url.hostname!=='steam')return artwork.response(request.url);
@@ -386,7 +519,46 @@ app.whenReady().then(async()=>{
     return steamArtwork.response(backendSettings.steam_source,appid);
   });
   Menu.setApplicationMenu(null);
-  win=new BrowserWindow({icon:windowIcon,frame:false,width:1340,height:880,minWidth:960,minHeight:650,title:'µmedia',backgroundColor:'#101311',webPreferences:{preload:path.join(__dirname,'preload.cjs'),contextIsolation:true,nodeIntegration:false,sandbox:true,additionalArguments:isWindows11(process.platform)?['--mumedia-windows-11']:[]}});
+  const windowLimits={minWidth:960,minHeight:650};
+  win=new BrowserWindow({icon:windowIcon,frame:false,transparent:true,resizable:false,hasShadow:false,width:1340,height:880,...windowLimits,title:'µmedia',backgroundColor:'#00000000',webPreferences:{preload:path.join(__dirname,'preload.cjs'),contextIsolation:true,nodeIntegration:false,sandbox:true,additionalArguments:isWindows11(process.platform)?['--mumedia-windows-11']:[]}});
+  const windowGeometry=createWindowGeometry(win,screen,windowLimits);
+  let shadowPassThrough=false;
+  function setShadowPassThrough(value){
+    if(value===shadowPassThrough || win.isDestroyed())return;
+    win.setIgnoreMouseEvents(value,value?{forward:true}:{});
+    shadowPassThrough=value;
+  }
+  win.webContents.on('ipc-message',(event,channel,value)=>{
+    if(channel==='window:shadow-pass-through' && process.platform==='win32' &&
+        event.senderFrame===win.webContents.mainFrame && typeof value==='boolean')
+      setShadowPassThrough(value);
+  });
+  win.webContents.on('did-start-navigation',event=>{
+    if(event.isMainFrame && !event.isSameDocument)setShadowPassThrough(false);
+  });
+  win.webContents.on('render-process-gone',()=>setShadowPassThrough(false));
+  let rendererExited=false, firstFrameLoaded;
+  const firstLoad=new Promise(resolve=>{firstFrameLoaded=resolve;});
+  const loadLibraryWindow=async()=>{
+    await win.loadFile(path.join(__dirname,'index.html'));
+    firstFrameLoaded();
+  };
+  require('./renderer-recovery.cjs').attachRendererRecovery(win,{
+    reload:loadLibraryWindow,
+    isQuitting:()=>app.isQuitting,
+    record:entry=>{
+      rendererExited=true;
+      require('node:fs').appendFile(path.join(dataDirectory,'renderer-exits.log'),JSON.stringify(entry)+'\n',error=>{
+        if(error)console.warn('Could not log renderer exit',error.message);
+      });
+    },
+    onUnavailable:async()=>{
+      const {response}=await dialog.showMessageBox(win,{type:'error',message:'Mediation could not restore the library window.',
+        detail:'Retry to reopen the library in this window.',buttons:['Retry','Quit'],cancelId:1});
+      if(response===1 && !win.isDestroyed())app.quit();
+      return response===0;
+    },
+  });
   if(process.platform==='win32'){
     win.setAppDetails(windowRelaunchDetails());
     win.on('focus',()=>win.flashFrame(false));
@@ -395,14 +567,18 @@ app.whenReady().then(async()=>{
     oldProtocolArgs.push('--mediation-data-dir='+dataDirectory);
     app.removeAsDefaultProtocolClient('mediation',process.execPath,oldProtocolArgs);
     defaultAccentColor=readDefaultAccentColor(win,systemPreferences);
-    if(defaultAccentColor){
-      borderAccentColor=dimAccentColor(defaultAccentColor);
-      win.setAccentColor(borderAccentColor);
-    }
+    if(defaultAccentColor)borderAccentColor=dimAccentColor(defaultAccentColor);
+    win.setAccentColor(false);
   }
-  if(process.platform==='win32')attachResizeBorder(win,{idleColor:borderAccentColor??win.getAccentColor(),hoverColor:defaultAccentColor??true});
   win.webContents.setWindowOpenHandler(()=>({action:'deny'}));
   win.webContents.on('will-navigate',e=>e.preventDefault());
+  let autoscrolling=false;
+  win.webContents.on('cursor-changed',(_event,cursor)=>{
+    const active=cursor.includes('-panning');
+    if(active===autoscrolling)return;
+    autoscrolling=active;
+    send('native-scroll-input',{autoscrolling});
+  });
   win.webContents.on('before-input-event',(event,input)=>{
     if(input.type!=='keyDown'||!input.control||input.alt||input.meta||input.isComposing)return;
     if(!['+','=','-','0'].includes(input.key))return;
@@ -410,6 +586,7 @@ app.whenReady().then(async()=>{
     const contents=win.webContents;
     if(input.key==='0')contents.setZoomLevel(0);
     else contents.setZoomLevel(contents.getZoomLevel()+(input.key==='-'?-1:1));
+    desktopBlur.refresh();
   });
   win.webContents.on('render-process-gone',()=>{
     lyricsPitchTrack=null;
@@ -425,18 +602,44 @@ app.whenReady().then(async()=>{
     catch(error){send('notice',error.message);}
   }
   const animationDesigner=createAnimationDesigner(win,{icon:windowIcon,onTogglePlayback});
+  steamAccount=require('./steam-account.cjs').createSteamAccount({
+    directory:dataDirectory,openExternal:url=>shell.openExternal(url),prepareWindow:prepareAccountApprovalWindow,
+    changed:status=>send('steam-account-status',status),
+  });
   lastFm=createLastFmAccount({
     directory:dataDirectory,safeStorage,openExternal:url=>shell.openExternal(url),backend,
     updatePlaytime:account=>updateScrobblePlaytime(dataDirectory,account),
-    changed:status=>send('lastfm-status',status),prepareApprovalWindow:prepareLastFmApprovalWindow,
+    changed:status=>send('lastfm-status',status),prepareApprovalWindow:prepareAccountApprovalWindow,
     lovedChanged:()=>send('lastfm-loved-changed'),
-    historyChanged:reason=>{
-      scrobbleLibraryRevision++;
-      closeScrobbleBrowse();
-      scrobbleArtwork.cancelPrefetch();
-      if(reason==='account'){scrobbleCovers.clear();scrobbleAlbums.clear();send('lastfm-loved-changed');}
-      send('scrobble-library-changed',reason??'history');
+    historyChanged:scrobbleLibraryChanged,
+  });
+  playlists=createPlaylists(dataDirectory,{
+    musicItems:()=>items,
+    readLoved:()=>lastFm.lovedTracks(),
+    readAlbum:async id=>{
+      const account=lastFm.account();
+      if(!account)return null;
+      const revision=scrobbleLibraryRevision;
+      const cached=scrobbleAlbums.get(id);
+      const album=cached?.tracks?cached:await loadScrobbleAlbum(dataDirectory,account,id);
+      return account===lastFm.account()&&revision===scrobbleLibraryRevision?album:null;
     },
+  });
+  handle('playlists:list',playlists.list);
+  handle('playlists:create',playlists.create);
+  handle('playlists:append',playlists.append);
+  handle('playlists:move',playlists.move);
+  handle('playlists:rename',playlists.rename);
+  handle('playlists:remove',playlists.remove);
+  handle('playlists:open-track',async(id,entryId)=>{
+    const track=await playlists.entry(id,entryId);
+    if(track.source==='ghost-album')return spotifySearch.open(track);
+    if(track.source==='ghost'&&track.recordingMbid)
+      return spotifySearch.open({id:track.albumId,title:track.album,artist:track.albumArtist},track);
+    const url=track.source==='ghost'?lastFmIdentity(track).trackUrl:track.source==='lastfm'&&lastFmTrackUrl(track.url);
+    if(!url)throw new Error('No external track link is available.');
+    await shell.openExternal(url);
+    return {status:'opened'};
   });
   handle('music:scrobble-cover',async(album,release,cacheOnly)=>{
     if(backendSettings.music_show_scrobbles!=='1'||!scrobbleCovers.has(album)||scrobbleCovers.get(album)!==release)return null;
@@ -456,6 +659,12 @@ app.whenReady().then(async()=>{
     if(typeof id!=='string'||!/^[A-Za-z0-9]{22}$/.test(id))throw new Error('Invalid Spotify album ID.');
     await shell.openExternal('spotify:album:'+id);
   });
+  handle('music:open-bandcamp',album=>bandcampSearch.open(album));
+  handle('music:open-release-group',id=>{
+    if(typeof id!=='string'||!/^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i.test(id))
+      throw new Error('Invalid MusicBrainz release group ID.');
+    return shell.openExternal('https://musicbrainz.org/release-group/'+id);
+  });
   handle('spotify:search-status',spotifySearch.status);
   handle('spotify:configure-search',spotifySearch.configure);
   handle('spotify:find-and-open',(albumId,trackId)=>{
@@ -473,6 +682,13 @@ app.whenReady().then(async()=>{
           typeof row.visible==='boolean'&&Array.isArray(row.sources)&&row.sources.every(track=>
             Array.isArray(track)&&track.length===4&&track.slice(0,3).every(value=>typeof value==='string')&&
             Number.isSafeInteger(track[3])&&track[3]>=0)))throw new Error('Invalid album browse request.');
+    if(options.totalsOnly===true){
+      const worker=startScrobbleBrowse(dataDirectory,lastFm.account(),options);
+      try{
+        const {count,tracks}=await worker.ready;
+        return {count,tracks};
+      }finally{worker.close();}
+    }
     closeScrobbleBrowse();
     const account=lastFm.account(), session=++browseSession;
     const worker=startScrobbleBrowse(dataDirectory,account,options);
@@ -555,6 +771,7 @@ app.whenReady().then(async()=>{
     scrobbleAlbums=new Map(result.albums.map(album=>[album.id,album]));
     return {...result,cachedCovers};
   });
+  for(const action of ['status','connect','cancel','disconnect'])handle('steam-account:'+action,steamAccount[action]);
   handle('lastfm:status',lastFm.status);
   handle('lastfm:configure',lastFm.configure);
   handle('lastfm:connect',lastFm.connect);
@@ -563,6 +780,7 @@ app.whenReady().then(async()=>{
   handle('lastfm:disconnect',lastFm.disconnect);
   handle('lastfm:sync',lastFm.sync);
   handle('lastfm:loved',lastFm.lovedTracks);
+  handle('lastfm:set-loved',(id,loved)=>lastFm.setLoved(items.find(item=>item.id===id),loved));
   handle('lastfm:sync-loved',lastFm.syncLoved);
   handle('lastfm:open-track',async url=>{
     const track=lastFmTrackUrl(url);
@@ -625,15 +843,41 @@ app.whenReady().then(async()=>{
     }
     return {restarting:true};
   });
+  const windowState=()=>({
+    maximized:win.isMaximized(),
+    borderColor:borderAccentColor,
+    borderHighlight:defaultAccentColor,
+  });
+  const sendWindowState=()=>send('window-state',windowState());
   handle('window:control',action=>{
     if(action==='minimize')win.minimize();
-    else if(action==='maximize'){if(win.isMaximized())win.unmaximize();else win.maximize();}
+    else if(action==='maximize'){
+      windowGeometry.end();
+      if(win.isMaximized())win.unmaximize();
+      else win.maximize();
+    }
     else if(action==='close')win.close();
     else throw new Error('Unknown window action');
-    return win.isDestroyed()?null:{maximized:win.isMaximized()};
+    return win.isDestroyed()?null:windowState();
   });
-  const sendWindowState=()=>send('window-state',{maximized:win.isMaximized()});
-  win.on('maximize',sendWindowState);win.on('unmaximize',sendWindowState);
+  handle('window:gesture',(action,value)=>{
+    if(action==='fit-initial-grid')windowGeometry.fitInitialGrid(value,win.webContents.getZoomFactor());
+    else if(action==='begin')windowGeometry.begin(value);
+    else if(action==='update')windowGeometry.update(value);
+    else if(action==='snap'){
+      const zoom=win.webContents.getZoomFactor();
+      const delta=windowGeometry.startSnap(value.pitch*zoom,value.travel,value.netMotion);
+      return delta===null?null:delta/zoom;
+    }
+    else if(action==='snap-step')return windowGeometry.stepSnap(value);
+    else if(action==='end')return windowGeometry.end()/win.webContents.getZoomFactor();
+    else throw new Error('Unknown window gesture action');
+  });
+  win.on('maximize',sendWindowState);
+  win.on('unmaximize',sendWindowState);
+  win.on('restore',sendWindowState);
+  for(const event of ['blur','hide','minimize'])win.on(event,windowGeometry.end);
+  win.webContents.on('did-start-loading',windowGeometry.end);
   win.webContents.on('did-finish-load',sendWindowState);
   handle('library:get',()=>snapshot());
   handle('lyrics:get',id=>backend.call('lyrics.get',{id}));
@@ -708,6 +952,12 @@ app.whenReady().then(async()=>{
     if(typeof id!=='string'||!items.some(item=>item.id===id&&item.kind==='music'))throw new Error('Unknown music item');
     return waveforms.get(id);
   });
+  handle('library:drop-status',()=>importStatus);
+  handle('library:drop',async sources=>{
+    if(importJob)throw new Error('Another import is already running.');
+    importJob=importDrop(sources);
+    try{await importJob;}finally{importJob=null;}
+  });
   handle('library:add',async()=>{
     const r=await dialog.showOpenDialog(win,{title:'Add media folders',properties:['openDirectory','multiSelections']});
     if(r.canceled) return snapshot();
@@ -728,7 +978,7 @@ app.whenReady().then(async()=>{
   handle('library:favorite',async id=>publishLibrary(await backend.call('favorites.toggle',{id})));
   handle('engine:choose',async()=>{
     const r=await dialog.showOpenDialog(win,{title:'Choose Windows x64 libmpv DLL',filters:[{name:'libmpv library',extensions:['dll']}],properties:['openFile']});
-    if(!r.canceled){cancelScrub();++playRequest;mediaBreak.cancel();fullscreenTransition.cancel();videoScaleTransition.cancel();await videoScaleTransition.wait();remember();if(mpv){mpv.close();mpv=null;}if(video){video.destroy();video=null;}state.dll=r.filePaths[0];await save();engine();}
+    if(!r.canceled){cancelScrub();++playRequest;forgetNativeQueue();mediaBreak.cancel();fullscreenTransition.cancel();videoScaleTransition.cancel();await videoScaleTransition.wait();remember();if(mpv){mpv.close();mpv=null;}if(video){video.destroy();video=null;}state.dll=r.filePaths[0];await save();engine();}
     return snapshot();
   });
   handle('player:play',async(id,ids)=>{
@@ -737,10 +987,12 @@ app.whenReady().then(async()=>{
     const next=ids.filter(x=>allowed.has(x));
     if(!next.includes(id)) throw new Error('Unknown media');
     cancelScrub();
-    ++playRequest;mediaBreak.cancel();
+    const request=++playRequest;forgetNativeQueue();mediaBreak.cancel();
     if(fullscreenTransition.isRunning()){fullscreenTransition.cancel();await fullscreenTransition.wait();}
     if(videoScaleTransition.isRunning()){videoScaleTransition.cancel();await videoScaleTransition.wait();}
-    engine();remember();await saveForPlayback();queue=next;index=-1;return playAt(queue.indexOf(id),{fullscreen:true});
+    engine();remember();await saveForPlayback();
+    if(request!==playRequest||app.isQuitting)return playbackSnapshot();
+    queue=next;index=-1;return playAt(queue.indexOf(id),{fullscreen:true});
   });
   handle('player:control',async(action,value)=>{
     if(action==='scrub')return updateScrub(value);
@@ -777,12 +1029,13 @@ app.whenReady().then(async()=>{
     else if(action==='fullscreen')await toggleFullscreen();
     else if(action==='subtitles') mpv.command('cycle','sid');
     else if(action==='audio') mpv.command('cycle','aid');
-    else if(action==='stop'){remember();mpv.command('stop');await save();}
+    else if(action==='stop'){remember();forgetNativeQueue();lastFm?.startPlayback(null);mpv.command('stop');await save();}
     return playbackSnapshot();
   });
   let autosave;
   win.on('closed',()=>{clearInterval(autosave);app.quit();});
-  await win.loadFile(path.join(__dirname,'index.html'));
+  try{await loadLibraryWindow();}
+  catch(error){if(!rendererExited)throw error;await firstLoad;}
   if(app.isQuitting)return;
   applyDesktopBlur();
   // Reconcile changes made while the app was closed, reusing unchanged metadata.
@@ -796,6 +1049,8 @@ app.on('before-quit',event=>{
   if(exiting) return;
   event.preventDefault();exiting=true;app.isQuitting=true;
   libraryMonitor?.stop();
+  databaseTools?.close();
+  steamAccount?.close();
   lastFm?.close();
   videoThumbnails?.close();
   ++playRequest;mediaBreak.cancel();
@@ -803,7 +1058,7 @@ app.on('before-quit',event=>{
   if(state) remember();
   if(mpv){mpv.close();mpv=null;}
   (state?save():Promise.resolve()).catch(e=>dialog.showErrorBox('Save failed',e.message)).finally(async()=>{
-    try{await albumPalettes?.close();await Promise.all([backend?.close(),waveforms?.close()]);}catch(e){dialog.showErrorBox('Library shutdown',e.message);}
+    try{await importJob;await Promise.all([albumPalettes?.close(),playlists?.close()]);await Promise.all([backend?.close(),waveforms?.close()]);}catch(e){dialog.showErrorBox('Library shutdown',e.message);}
     if(restartRequested){
       try{
         process.env.REEL_DATA_DIR=dataDirectory;

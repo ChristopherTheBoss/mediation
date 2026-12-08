@@ -1,5 +1,5 @@
-// Inspection multiplier: use 10 for slow motion; 1 is normal speed.
-const PLAY_PAUSE_TIME_SCALE=1;
+// Inspection slows the icon timelines only; audio and peak meters keep real time.
+const PLAY_PAUSE_TIME_SCALE=document.documentElement.hasAttribute('data-inspect-play-pause')?10:1;
 
 // Tip retreat, bar growth, and rightward translation share one progress value.
 // This redistributes the triangle's area continuously into the bar.
@@ -155,10 +155,10 @@ function createPlayPauseIcon(button){
     const end=timeline.reversed?!playing:playing;
     timeline.pause().seek(end?timeline.duration:0,true);
   }
-  function setPlaying(next,{animate=true}={}){
+  function setPlaying(next,{animate=true,inactiveState='paused'}={}){
     next=!!next;
     animate=animate&&!document.hidden;
-    button.dataset.playbackState=next?'playing':'paused';
+    button.dataset.playbackState=next?'playing':inactiveState;
     button.setAttribute('aria-label',next?'Pause':'Play');
     if(!next)releaseHold(animate);
     if(next===playing){if(!animate)snap();return;}
@@ -168,7 +168,7 @@ function createPlayPauseIcon(button){
   }
   function motionChanged(){if(reducedMotion.matches){snap();snapHold();}}
   reducedMotion?.addEventListener('change',motionChanged);
-  setPlaying(false,{animate:false});
+  setPlaying(false,{animate:false,inactiveState:'stopped'});
   return {
     setPlaying,
     timeline,

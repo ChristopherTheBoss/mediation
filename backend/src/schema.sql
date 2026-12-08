@@ -20,6 +20,7 @@ CREATE TABLE IF NOT EXISTS games (
  manifest TEXT NOT NULL, bytes REAL NOT NULL, modified REAL NOT NULL, buildid TEXT NOT NULL, state_flags INTEGER NOT NULL,
  installed INTEGER NOT NULL CHECK(installed IN (0,1)), active INTEGER NOT NULL CHECK(active IN (0,1))
 );
+CREATE TABLE IF NOT EXISTS steam_playtime (game_id TEXT PRIMARY KEY REFERENCES games(id) ON DELETE CASCADE, minutes INTEGER NOT NULL);
 CREATE TABLE IF NOT EXISTS lastfm_listens (
  account TEXT NOT NULL COLLATE NOCASE, played_at INTEGER NOT NULL CHECK(played_at > 0),
  title TEXT NOT NULL, artist TEXT NOT NULL, album TEXT NOT NULL,

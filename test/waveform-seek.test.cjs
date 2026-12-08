@@ -16,14 +16,17 @@ test('SVG slots replace the track and progress while position, native controls, 
   const native=seek.shadowRoot.querySelector('input'),head=seek.shadowRoot.querySelector('[part=playhead]');
   await controller.update(item('a'));await new Promise(resolve=>setImmediate(resolve));
   assert.equal(seek.dataset.waveformState,'ready');assert.equal(seek.children.length,2);
-  assert.equal(seek.querySelector('seek-track svg').getAttribute('preserveAspectRatio'),'none');
-  assert.equal(seek.querySelector('path').getAttribute('fill'),'currentColor');
+  const mask=decodeURIComponent(seek.style.getPropertyValue('--waveform-mask'));
+  assert.match(mask,/data:image\/svg\+xml,<svg/);
+  assert.match(mask,/preserveAspectRatio="none"/);
+  assert.match(mask,/M0 16 L1024 0 L2048 16 L1024 32 Z/);
   assert.equal(seek.shadowRoot.querySelector('[part=track]').hasAttribute('data-default'),false);
   assert.equal(seek.shadowRoot.querySelector('[part=playhead]'),head);assert.equal(seek.shadowRoot.querySelector('input'),native);assert.equal(seek.valueAsNumber,37);
   for(let tick=0;tick<5;tick++){seek.value=tick;await controller.update(item('a'));}assert.equal(calls,1);
   await controller.update(item('b'));await controller.update(item('a'));assert.equal(calls,2);
   await controller.update(item('a',2));assert.equal(calls,3,'changed source invalidates the frontend cache');
   await controller.update({id:'v',kind:'video'});assert.equal(seek.children.length,0);assert.equal(seek.dataset.waveformState,undefined);
+  assert.equal(seek.style.getPropertyValue('--waveform-mask'),'');
 });
 
 test('late responses cannot replace a newer song or resurrect a destroyed waveform',async t=>{

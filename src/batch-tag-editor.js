@@ -49,6 +49,9 @@ function createBatchTagEditor({dialog,api,onSaved=()=>{},notice=()=>{}}){
   let items=[],selected=new Set(),outcomes=new Map(),busy=false,stop=false,page=0,destroyed=false,origin=null,pending=[],timer=null;
   let folders=null,activeFolder='',collapsed=new Set(),folderControls=[];
   const acknowledged=new Set(),pageSize=100;
+  let automaticReview=false;
+  let importing=false,previewOpen=false;
+  const reviewedDropIds=new Set();
   const key=item=>item.id+':'+item.tagging?.status+':'+item.tagging?.engineVersion+':'+item.modified;
   const scope=()=>folders?.nodes.get(activeFolder)||folders?.root;
   function selectFile(id,checked){
@@ -87,16 +90,16 @@ function createBatchTagEditor({dialog,api,onSaved=()=>{},notice=()=>{}}){
     find('all-folders').disabled=busy;find('only-folder').disabled=busy;
   }
   function controls(){
-    artwork.setBusy(busy);
+    artwork.setBusy(busy||previewOpen);
     const count=selected.size;find('count').textContent=count+' of '+items.length+' files selected';
-    find('save').disabled=busy||!count;find('close').disabled=busy;find('stop').hidden=!busy;find('stop').disabled=stop;
+    find('save').disabled=busy||previewOpen||!count;find('close').disabled=busy;find('stop').hidden=!busy;find('stop').disabled=stop;
     find('all').disabled=busy;find('all').checked=count===items.length&&count>0;find('all').indeterminate=count>0&&count<items.length;
     find('undo').disabled=busy;find('fields').disabled=busy;
     find('previous').disabled=busy||page===0;find('next').disabled=busy||(page+1)*pageSize>=(scope()?.files.length||0);syncFolders();
   }
   function refreshCommon(){
     const chosen=items.filter(item=>selected.has(item.id));
-    artwork.setItems(chosen);
+    artwork.setItems(previewOpen?[]:chosen);
     for(const field of fields){if(field.mode.value!=='keep')continue;
       const first=chosen[0]?.tags?.[field.name]??'',same=chosen.every(item=>(item.tags?.[field.name]??'')===first);
       field.input.value=same?first:'';field.input.placeholder=same?'':'Mixed values';
@@ -141,6 +144,7 @@ function createBatchTagEditor({dialog,api,onSaved=()=>{},notice=()=>{}}){
   }
   function open(candidates,{saveUndoPatch=false,automatic=false}={}){
     if(busy||destroyed||dialog.open)return;
+    automaticReview=automatic;
     items=candidates.filter(item=>item.kind==='music').map(item=>({...item,tags:{...item.tags}}));if(!items.length){notice('No music files need tag review.');return;}
     folders=createBatchFolderTree(items);items=folders.root.files;activeFolder='';collapsed=new Set([...folders.nodes.keys()].filter(key=>key&&!folders.roots.some(node=>node.key===key)));folderControls=[];
     for(const item of items)acknowledged.add(key(item));
@@ -149,7 +153,7 @@ function createBatchTagEditor({dialog,api,onSaved=()=>{},notice=()=>{}}){
     find('undo').checked=saveUndoPatch;find('error').textContent='';find('status').textContent=automatic?'These files are untracked, changed, unprotected, or were processed by an older engine. Review them before saving.':'';
     refreshCommon();renderFolders();render();dialog.showModal();
   }
-  function close(){if(busy)return;artwork.setItems([]);dialog.close();origin?.focus?.({preventScroll:true});}
+  function close(){if(busy)return;previewOpen=false;artwork.setItems([]);dialog.close();origin?.focus?.({preventScroll:true});}
   find('close').onclick=close;dialog.addEventListener('cancel',event=>{event.preventDefault();close();});
   find('all').onchange=()=>{replaceTargets(find('all').checked?items:[]);render();};
   find('all-folders').onclick=()=>browse(folders.root);
@@ -157,7 +161,7 @@ function createBatchTagEditor({dialog,api,onSaved=()=>{},notice=()=>{}}){
   find('previous').onclick=()=>{page--;render();};find('next').onclick=()=>{page++;render();};
   find('stop').onclick=()=>{stop=true;controls();};
   form.onsubmit=async event=>{
-    event.preventDefault();if(busy||!selected.size||!form.reportValidity())return;
+    event.preventDefault();if(busy||previewOpen||!selected.size||!form.reportValidity())return;
     for(const field of fields){if(field.mode.value==='set'&&!field.input.value.trim()){field.input.setCustomValidity('Enter a value, or choose Clear.');field.input.reportValidity();return;}}
     const changes={};for(const field of fields){if(field.mode.value==='keep')continue;changes[field.name]=field.mode.value==='clear'?null:field.input.type==='number'?field.input.valueAsNumber:field.input.value.trim();}
     const jobs=items.filter(item=>selected.has(item.id)),undo=find('undo').checked;let saved=0,failed=0;stop=false;busy=true;find('error').textContent='';render();
@@ -177,14 +181,72 @@ function createBatchTagEditor({dialog,api,onSaved=()=>{},notice=()=>{}}){
     busy=false;if(selected.size)refreshCommon();else resetEdits();find('status').textContent=`${saved} processed, ${failed} failed${stop?' · stopped before the remaining files':''}.`;
     if(failed)find('error').textContent='Failed files remain selected. Check each error before retrying.';
     notice(`${saved} files processed${failed?', '+failed+' failed':''}.`);render();
+    mergeArrivals();
   };
-  function schedule(){
+  function mergeArrivals(){
+    if(!automaticReview||!dialog.open||busy||destroyed)return;
+    const known=new Set(items.map(item=>item.id));
+    const added=[];
+    for(const item of pending){
+      if(acknowledged.has(key(item)))continue;
+      acknowledged.add(key(item));
+      if(!known.has(item.id))added.push({...item,tags:{...item.tags}});
+    }
+    if(!added.length)return;
+    // Never extend an in-progress edit to files the user hasn't reviewed.
+    const selectNew=selected.size===items.length&&!outcomes.size&&fields.every(field=>field.mode.value==='keep');
+    if(selectNew)for(const item of added)selected.add(item.id);
+    folders=createBatchFolderTree([...items,...added]);
+    items=folders.root.files;
+    replaceSelection(items.filter(item=>selected.has(item.id)));
+    if(!folders.nodes.has(activeFolder))activeFolder='';
+    find('status').textContent=added.length+' more files arrived.'+(selectNew?'':' They are unchecked to preserve your edits.');
+    renderFolders();render();
+  }
+  function schedule(delay=300){
     if(destroyed||timer!==null)return;
-    timer=setTimeout(()=>{timer=null;if(destroyed||busy||dialog.open||doc.querySelector('dialog[open]')||doc.activeElement?.matches('input,textarea,[contenteditable="true"]'))return;
+    timer=setTimeout(()=>{timer=null;if(destroyed||importing||busy||dialog.open||doc.querySelector('dialog[open]')||doc.activeElement?.matches('input,textarea,[contenteditable="true"]'))return;
       const unseen=pending.filter(item=>!acknowledged.has(key(item)));if(unseen.length)open(unseen,{saveUndoPatch:defaultUndo,automatic:true});
-    },300);
+    },delay);
   }
   let defaultUndo=false;
   const retry=()=>schedule();doc.addEventListener('close',retry,true);doc.addEventListener('focusout',retry);
-  return {open,consider(candidates,{saveUndoPatch=false}={}){pending=candidates.filter(item=>pendingStates.has(item.tagging?.status));if(dialog.open){syncItems(candidates);if(!busy)refreshCommon();}defaultUndo=saveUndoPatch;schedule();},pending:candidates=>candidates.filter(item=>pendingStates.has(item.tagging?.status)),destroy(){destroyed=true;stop=true;clearTimeout(timer);artwork.destroy();doc.removeEventListener('close',retry,true);doc.removeEventListener('focusout',retry);}};
+  function consider(candidates,{saveUndoPatch=false,watched=false}={}){
+    pending=candidates.filter(item=>item.kind==='music'&&pendingStates.has(item.tagging?.status));
+    defaultUndo=saveUndoPatch;
+    if(dialog.open){
+      syncItems(candidates);
+      mergeArrivals();
+      if(!busy)refreshCommon();
+    }
+    if(watched){clearTimeout(timer);timer=null;}
+    schedule(watched?1200:300);
+  }
+  function importProgress({review,message,finished,failed},latest){
+    importing=!finished;
+    if(review?.length&&!dialog.open){
+      for(const item of review)reviewedDropIds.add(item.id);
+      previewOpen=true;
+      open(review,{saveUndoPatch:defaultUndo});
+    }
+    if(finished){
+      // Closing the preview dismisses this batch even if indexing finishes later.
+      if(!failed)for(const item of latest){
+        if(reviewedDropIds.has(item.id))acknowledged.add(key(item));
+      }
+      reviewedDropIds.clear();
+    }
+    if(previewOpen){
+      find('status').textContent=message;
+      if(!finished)return;
+      if(failed){close();notice(message);}
+      else{
+        previewOpen=false;
+        syncItems(latest);
+        refreshCommon();render();
+      }
+    }else if(finished||!review)notice(message);
+    if(finished)schedule();
+  }
+  return {open,consider,importProgress,pending:candidates=>candidates.filter(item=>pendingStates.has(item.tagging?.status)),destroy(){destroyed=true;stop=true;clearTimeout(timer);artwork.destroy();doc.removeEventListener('close',retry,true);doc.removeEventListener('focusout',retry);}};
 }

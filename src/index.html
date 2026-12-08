@@ -13,6 +13,18 @@
 </head>
 
 <body>
+  <div id="shadow-gutter" aria-hidden="true"></div>
+  <div class="window-frame" aria-hidden="true">
+    <div class="window-resize" data-window-edge="n"></div>
+    <div class="window-resize" data-window-edge="ne"></div>
+    <div class="window-resize" data-window-edge="e"></div>
+    <div class="window-resize" data-window-edge="se"></div>
+    <div class="window-resize" data-window-edge="s"></div>
+    <div class="window-resize" data-window-edge="sw"></div>
+    <div class="window-resize" data-window-edge="w"></div>
+    <div class="window-resize" data-window-edge="nw"></div>
+  </div>
+  <div class="window-surface">
   <div class="window-drag" aria-hidden="true"></div>
   <div class="app-controls" aria-label="App controls">
     <button id="settings-open" aria-label="Settings" aria-haspopup="dialog" aria-controls="settings-panel"><svg class="app-icon settings-icon" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" width="24" height="24" fill="none" stroke="#fffb" stroke-width="1" aria-hidden="true" focusable="false"><path d="M19.14,12.94c0.04-0.3,0.06-0.61,0.06-0.94c0-0.32-0.02-0.64-0.07-0.94l2.03-1.58c0.18-0.14,0.23-0.41,0.12-0.61 l-1.92-3.32c-0.12-0.22-0.37-0.29-0.59-0.22l-2.39,0.96c-0.5-0.38-1.03-0.7-1.62-0.94L14.4,2.81c-0.04-0.24-0.24-0.41-0.48-0.41 h-3.84c-0.24,0-0.43,0.17-0.47,0.41L9.25,5.35C8.66,5.59,8.12,5.92,7.63,6.29L5.24,5.33c-0.22-0.08-0.47,0-0.59,0.22L2.74,8.87 C2.62,9.08,2.66,9.34,2.86,9.48l2.03,1.58C4.84,11.36,4.8,11.69,4.8,12s0.02,0.64,0.07,0.94l-2.03,1.58 c-0.18,0.14-0.23,0.41-0.12,0.61l1.92,3.32c0.12,0.22,0.37,0.29,0.59,0.22l2.39-0.96c0.5,0.38,1.03,0.7,1.62,0.94l0.36,2.54 c0.05,0.24,0.24,0.41,0.48,0.41h3.84c0.24,0,0.44-0.17,0.47-0.41l0.36-2.54c0.59-0.24,1.13-0.56,1.62-0.94l2.39,0.96 c0.22,0.08,0.47,0,0.59-0.22l1.92-3.32c0.12-0.22,0.07-0.47-0.12-0.61L19.14,12.94z M12,15.6c-1.98,0-3.6-1.62-3.6-3.6 s1.62-3.6,3.6-3.6s3.6,1.62,3.6,3.6S13.98,15.6,12,15.6z"/></svg></button>
@@ -60,10 +72,8 @@
       <button class="nav" data-view="game"><i class="nav-icon">🎮</i><span>games</span><b id="game-count">0</b></button>
       <button class="nav" data-view="favorites"><i class="nav-icon" id="favorites-icon" aria-hidden="true">💛</i><span>favorites</span></button>
     </nav>
-    <div class="sidebar-bottom"><span class="status-dot"></span><span id="engine-status">Checking
-        playback…</span></div>
   </aside>
-  <main>
+  <main id="library-scroll">
     <header>
       <div class="breadcrumb">Your space <span>/</span> <strong id="crumb">Library</strong></div>
       <div class="header-actions"><button id="steam-import" class="quiet" data-steam-action="import" hidden>↻ Import Steam</button><button id="steam-choose"
@@ -102,98 +112,41 @@
     </section>
     <div class="footnote">YOUR FILES. YOUR COLLECTION. YOUR OWN LITTLE WORLD.</div>
   </main>
-  <div class="main-edge-fades" aria-hidden="true"></div>
+  <div class="edge-fades main-edge-fades" aria-hidden="true"></div>
+  <button id="playlist-toggle" type="button" aria-expanded="false" aria-controls="playlist-panel">
+    <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6"
+      stroke-linecap="round" aria-hidden="true" focusable="false"><path d="M3 6h13M3 11h10M3 16h7m9-5v8m-4-4h8"/></svg>
+    <span>Playlists</span>
+  </button>
+  <aside id="playlist-panel" aria-labelledby="playlist-heading" hidden>
+    <div class="playlist-heading-row">
+      <h2 id="playlist-heading">Playlists</h2>
+      <button id="playlist-close" type="button" aria-label="Close playlists">×</button>
+    </div>
+    <div class="playlist-toolbar">
+      <select id="playlist-select" aria-label="Selected playlist"></select>
+      <button id="playlist-play" type="button" aria-label="Play local tracks" title="Play local tracks" disabled>
+        <svg width="16" height="16" viewBox="0 0 16 16" fill="currentColor" aria-hidden="true" focusable="false"><path d="M4 2.5 13 8l-9 5.5z"/></svg>
+      </button>
+    </div>
+    <div class="playlist-contents">
+      <p id="playlist-empty">Drop songs or albums here to create a playlist.</p>
+      <ol id="playlist-tracks" aria-label="Playlist tracks"></ol>
+    </div>
+    <form id="playlist-create">
+      <input id="playlist-name" aria-label="Playlist name" placeholder="Playlist name" maxlength="120" autocomplete="off">
+      <button type="submit" class="settings-secondary">Create</button>
+    </form>
+    <p id="playlist-status" role="status"></p>
+  </aside>
   <aside id="album-anchor" class="album-anchor" aria-label="Current album" hidden>
     <button id="album-anchor-open" class="album-anchor-cover" aria-label="Open current album">
       <span id="album-anchor-art" class="album-anchor-art" aria-hidden="true">♫</span>
     </button>
     <div class="album-anchor-caption"><span class="album-anchor-label">Now playing</span><strong id="album-anchor-title"></strong><span id="album-anchor-artist"></span></div>
   </aside>
-  <aside id="queue-panel" hidden>
-    <div class="section-label">
-      <h2>Up next</h2><button id="close-queue" aria-label="Close queue">×</button>
-    </div>
-    <div id="queue-list"></div>
-  </aside>
-  <aside id="lyrics-panel" aria-labelledby="lyrics-title" hidden>
-    <div class="section-label">
-      <h2 id="lyrics-title">Lyrics</h2><button id="lyrics-close" aria-label="Close lyrics">×</button>
-    </div>
-    <p id="lyrics-track"></p>
-    <div id="lyrics-playback" hidden>
-      <div class="lyrics-transport">
-        <button id="lyrics-play" class="settings-secondary" aria-label="Play" title="Play">
-          <svg width="16" height="16" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true" focusable="false">
-            <path class="lyrics-play-glyph" d="M8 5v14l11-7z"/>
-            <path class="lyrics-pause-glyph" d="M6 5h4v14H6zM14 5h4v14h-4z"/>
-          </svg>
-        </button>
-        <select id="lyrics-rate" class="settings-secondary" aria-label="Playback rate" title="Playback rate">
-          <option value="0.5">0.5×</option>
-          <option value="0.75">0.75×</option>
-          <option value="1" selected>1×</option>
-          <option value="1.25">1.25×</option>
-          <option value="1.5">1.5×</option>
-          <option value="2">2×</option>
-        </select>
-        <button id="lyrics-loop" class="settings-secondary" type="button" aria-label="Loop lyric line" aria-pressed="false" title="Loop lyric line" disabled hidden>
-          <!-- Google Material Icons: Loop (Apache 2.0, licenses/material-symbols-LICENSE.txt) -->
-          <svg width="16" height="16" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true" focusable="false"><path d="M12 4V1L8 5l4 4V6c3.31 0 6 2.69 6 6 0 1.01-.25 1.97-.7 2.8l1.46 1.46C19.54 15.03 20 13.57 20 12c0-4.42-3.58-8-8-8zm0 14c-3.31 0-6-2.69-6-6 0-1.01.25-1.97.7-2.8L5.24 7.74C4.46 8.97 4 10.43 4 12c0 4.42 3.58 8 8 8v3l4-4-4-4v3z"/></svg>
-        </button>
-      </div>
-      <input id="lyrics-time" type="text" aria-label="Playback position in minutes, seconds, and milliseconds"
-        title="Enter a time like 01:23.456. Scroll to nudge by 1 ms." placeholder="–" maxlength="16" autocomplete="off" spellcheck="false" disabled>
-      <button id="lyrics-waveform-zoom" class="settings-secondary" type="button" aria-label="Fit selected lyric to waveform" aria-pressed="false" title="Zoom in" disabled hidden>
-        <!-- Google Material Icons: Zoom In / Zoom Out (Apache 2.0, licenses/material-symbols-LICENSE.txt) -->
-        <svg width="16" height="16" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true" focusable="false">
-          <path d="M15.5 14h-.79l-.28-.27C15.41 12.59 16 11.11 16 9.5 16 5.91 13.09 3 9.5 3S3 5.91 3 9.5 5.91 16 9.5 16c1.61 0 3.09-.59 4.23-1.57l.27.28v.79l5 4.99L20.49 19l-4.99-5zm-6 0C7.01 14 5 11.99 5 9.5S7.01 5 9.5 5 14 7.01 14 9.5 11.99 14 9.5 14zM7 9h5v1H7z"/>
-          <path class="lyrics-zoom-plus" d="M9 7h1v5H9z"/>
-        </svg>
-      </button>
-    </div>
-    <div id="lyrics-lines"></div>
-    <div id="lyrics-editor" hidden>
-      <div class="lyrics-actions lyrics-tabs" role="tablist" aria-label="Transcription mode">
-        <button id="lyrics-manual-tab" class="settings-secondary" type="button" role="tab" aria-controls="lyrics-manual" aria-selected="true">Manual</button>
-        <button id="lyrics-automatic-tab" class="settings-secondary" type="button" role="tab" aria-controls="lyrics-automatic" aria-selected="false" tabindex="-1">Automatic</button>
-      </div>
-      <div id="lyrics-manual" role="tabpanel" aria-labelledby="lyrics-manual-tab">
-        <figure id="lyrics-waveform" aria-label="Lyrics waveform" hidden>
-          <div class="lyrics-waveform-plot">
-            <div id="lyrics-waveform-graphic" aria-hidden="true"></div>
-            <span id="lyrics-waveform-playhead" aria-hidden="true" hidden></span>
-            <span id="lyrics-waveform-status" role="status"></span>
-          </div>
-          <figcaption><span>−15s</span><span>Playhead</span><span>+15s</span></figcaption>
-        </figure>
-        <div class="lyrics-line-labels" aria-hidden="true"><span>Start</span><span>Lyrics</span><span>End</span></div>
-        <div id="lyrics-rows" role="group" aria-label="Lyric lines"></div>
-        <p id="lyrics-stamp-help">While editing a lyric, Ctrl+Enter sets the start and advances. Ctrl+Shift+Enter sets the end.</p>
-        <div class="lyrics-actions">
-          <button id="lyrics-stamp" class="settings-secondary" aria-describedby="lyrics-stamp-help" aria-keyshortcuts="Control+Enter">Set start</button>
-          <button id="lyrics-stamp-end" class="settings-secondary" aria-describedby="lyrics-stamp-help" aria-keyshortcuts="Control+Shift+Enter">Set end</button>
-          <button id="lyrics-go" class="settings-secondary">Go to start</button>
-          <button id="lyrics-undo" class="settings-secondary" type="button" title="Undo (Ctrl+Z)" aria-keyshortcuts="Control+Z" disabled>Undo</button>
-          <button id="lyrics-redo" class="settings-secondary" type="button" title="Redo (Ctrl+Shift+Z or Ctrl+Y)" aria-keyshortcuts="Control+Shift+Z Control+Y" disabled>Redo</button>
-        </div>
-      </div>
-      <div id="lyrics-automatic" role="tabpanel" aria-labelledby="lyrics-automatic-tab" tabindex="0" hidden>
-        <p>Automatic transcription will be available here.</p>
-      </div>
-      <div class="lyrics-actions">
-        <button id="lyrics-add" class="settings-secondary">Add line</button>
-        <button id="lyrics-remove" class="settings-secondary">Remove line</button>
-        <button id="lyrics-save" class="primary">Save lyrics</button>
-        <button id="lyrics-done" class="settings-secondary">Preview</button>
-      </div>
-    </div>
-    <p id="lyrics-status" role="status"></p>
-    <div id="lyrics-preview-actions" class="lyrics-actions" hidden>
-      <button id="lyrics-edit" class="settings-secondary" type="button">Transcribe lyrics</button>
-      <button id="lyrics-fetch" class="settings-secondary" type="button">Fetch lyrics</button>
-    </div>
-  </aside>
   <dialog id="settings-panel" aria-labelledby="settings-title">
+    <div class="settings-surface">
     <aside class="sidebar settings-sidebar">
       <div class="settings-heading">
         <button id="settings-close" type="button" aria-label="Close settings" autofocus>←</button>
@@ -225,13 +178,15 @@
     </section>
     <section id="settings-music" class="settings-section" aria-labelledby="music-settings-title" hidden>
       <h3 id="music-settings-title">Music</h3>
-      <p>Customize your album display and playback.</p>
+      <p id="music-library-totals"></p>
       <label class="settings-toggle" for="music-show-scrobbles"><input type="checkbox" id="music-show-scrobbles"><span>Show Last.fm scrobbles<small>Include albums and track play counts from imported history. Cover thumbnails load from Cover Art Archive.</small></span></label>
       <label class="settings-toggle"
         for="music-track-number-padding"><input type="checkbox" id="music-track-number-padding" checked><span>Pad track
           numbers with zeros<small>Use dimmed leading zeros to align track numbers within each
             album.</small></span></label>
       <label class="settings-toggle settings-number" for="music-media-break"><span>Pause between sides or discs<small>Seconds before automatically starting a new vinyl side or CD in the same album. Set to 0 to disable. Play skips the wait.</small></span><input type="number" id="music-media-break" min="0" max="60" step="0.1" value="3" aria-label="Pause between sides or discs in seconds"></label>
+      <div class="settings-toggle peak-setting"><label for="peak-fall">Peak meter fall time<small>Peaks rise immediately. A longer fall makes the pause bars easier to follow.</small></label>
+        <input id="peak-fall" type="range" min="80" max="1000" step="10" value="350"><output for="peak-fall" id="peak-fall-value">350 ms</output></div>
       <label class="settings-toggle" for="music-save-undo-patch"><input type="checkbox" id="music-save-undo-patch"><span>Save undo patches by default<small>When editing file tags, keep a verified binary patch that restores the previous file bytes.</small></span></label>
       <p id="music-tag-review-status"></p>
       <div class="settings-actions"><button id="music-review-tags">Review pending tags</button><button id="music-batch-tags">Batch edit music</button></div>
@@ -311,11 +266,15 @@
             <img class="account-icon" src="assets/steam.svg" alt="" width="24" height="24">
             <div>
               <h5>Steam</h5>
-              <p>Import your local Steam library. Sign-in for more library details is planned.</p>
+              <p>Connect your Steam account or import your local library.</p>
             </div>
           </div>
           <span id="accounts-steam-status" class="account-status" role="status">Ready to import</span>
+          <p id="steam-account-status" class="account-details" role="status"></p>
           <div class="settings-actions account-actions">
+            <button id="steam-sign-in" class="settings-secondary">Sign in with Steam ↗</button>
+            <button id="steam-cancel" class="settings-secondary" hidden>Cancel sign-in</button>
+            <button id="steam-disconnect" class="settings-secondary" hidden>Disconnect Steam</button>
             <button id="accounts-steam-import" class="settings-secondary" data-steam-action="import">Import library</button>
             <button id="accounts-steam-choose" class="settings-secondary" data-steam-action="choose">Choose library file…</button>
           </div>
@@ -325,6 +284,22 @@
     <section id="settings-theme" class="settings-section" aria-labelledby="theme-settings-title" hidden>
       <h3 id="theme-settings-title">Theme</h3>
       <p>Appearance and color preferences.</p>
+      <label class="settings-toggle" for="theme-interface-font"><span>Interface font<small>SF Pro and Helvetica use locally installed fonts. Inter is bundled with the app.</small></span>
+        <select id="theme-interface-font"><option value="inter">Inter</option><option value="sf-pro">SF Pro</option><option value="helvetica">Helvetica</option></select>
+      </label>
+      <section class="theme-signature" aria-labelledby="theme-signature-title">
+        <h4 id="theme-signature-title">Current signature</h4>
+        <div class="theme-signature-row">
+          <div id="theme-signature-preview" class="signature-preview" aria-hidden="true" hidden>
+            <div class="signature-ink"><div class="signature-spectrum"></div></div>
+          </div>
+          <span id="theme-signature-name" role="status">Loading signature…</span>
+          <div id="theme-signature-reactions" class="signature-reactions" role="group" aria-label="Rate this signature">
+            <button type="button" class="settings-secondary" data-reaction="up" aria-label="Thumbs up" aria-pressed="false" disabled><span aria-hidden="true">👍</span></button>
+            <button type="button" class="settings-secondary" data-reaction="down" aria-label="Thumbs down" aria-pressed="false" disabled><span aria-hidden="true">👎</span></button>
+          </div>
+        </div>
+      </section>
       <section id="cover-palette" class="cover-palette" aria-labelledby="cover-palette-title">
         <h4 id="cover-palette-title">Current cover palettes</h4>
         <p class="palette-help">Compare Auto Palette’s Default, Light and Dark selections before assigning colors to controls. Values are selectable CSS OKLCH expressions. Analysis uses the whole cover, resized proportionally to at most 256 × 256 pixels. Some covers yield overlapping or empty selections.</p>
@@ -357,19 +332,30 @@
           mode<small>Show Refresh app and enable F12 to open or focus developer tools. Interface refreshes keep playback
             running.</small></span></label>
       <label class="settings-toggle" for="developer-desktop-blur"><input type="checkbox" id="developer-desktop-blur"><span>Desktop blur on hover<small>Blur the display behind Mediation until the pointer leaves the window.</small></span></label>
-      <label class="settings-toggle" for="developer-interface-font"><span>Interface font<small>SF Pro uses your locally installed font. Inter is bundled with the app.</small></span>
-        <select id="developer-interface-font"><option value="inter">Inter</option><option value="sf-pro">SF Pro</option></select>
-      </label>
       <label class="settings-toggle" for="developer-force-srgb"><input type="checkbox" id="developer-force-srgb" checked><span>Force sRGB<small>Disable to use automatic display color management. Changes apply after restarting the app.</small><small id="developer-force-srgb-status" aria-live="polite">Current output: forced sRGB.</small></span></label>
       <label class="settings-toggle" for="developer-magic-action"><span>Magic wand action<small>Choose what the 🪄 button does.</small></span>
         <select id="developer-magic-action"><option value="signature-loading">Toggle signature loading</option><option value="none">No action</option></select>
       </label>
       <section id="settings-developer-database" aria-labelledby="developer-database-title">
-        <h4 id="developer-database-title"><img src="assets/database.svg" alt="" width="24" height="24"> Database</h4>
-        <p>The app library uses SQLite. The local MusicBrainz snapshot uses PostgreSQL.</p>
+        <div class="database-heading">
+          <h4 id="developer-database-title"><img src="assets/database.svg" alt="" width="24" height="24"> Databases</h4>
+          <button type="button" class="settings-secondary" data-db-refresh>Refresh status</button>
+        </div>
+        <ul class="database-list" data-db-list aria-label="Database status"></ul>
+        <p data-db-status role="status"></p>
+        <h5>Last.fm catalog</h5>
+        <div class="database-actions">
+          <button type="button" class="settings-secondary" data-db-action="match" disabled>Match new scrobbles</button>
+          <button type="button" class="settings-secondary" data-db-action="editions" disabled>Update default editions</button>
+          <button type="button" class="settings-secondary" data-db-action="links" disabled>Refresh Spotify links</button>
+          <button type="button" class="settings-secondary" data-db-action="bandcamp" disabled>Import Bandcamp links</button>
+        </div>
+        <p data-db-help></p>
+        <p data-db-job role="status"></p>
       </section>
     </section>
     <p id="settings-notice" role="status"></p>
+    </div>
   </dialog>
   <dialog id="spotify-match" aria-labelledby="spotify-match-heading">
     <h3 id="spotify-match-heading">Was this the right Spotify match?</h3>
@@ -381,21 +367,139 @@
       <button id="spotify-match-yes" type="button">Yes, save match</button>
     </div>
   </dialog>
+  <section id="now-panel" aria-label="Now playing" inert>
+    <div class="now">
+      <button class="now-art" id="now-art" aria-label="Close now playing" aria-controls="now-panel" aria-expanded="false">♫</button>
+      <div><strong id="now-title">Nothing playing yet</strong><span id="now-detail">Find something you love.</span></div>
+    </div>
+    <aside id="lyrics-panel" aria-label="Lyrics" hidden>
+      <div class="section-label">
+        <p id="lyrics-track" hidden></p>
+        <button id="lyrics-close" aria-label="Return to current lyrics">×</button>
+      </div>
+      <div id="lyrics-playback" hidden>
+        <div class="lyrics-transport">
+          <button id="lyrics-play" class="settings-secondary" aria-label="Play" title="Play">
+            <svg width="16" height="16" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true" focusable="false">
+              <path class="lyrics-play-glyph" d="M8 5v14l11-7z"/>
+              <path class="lyrics-pause-glyph" d="M6 5h4v14H6zM14 5h4v14h-4z"/>
+            </svg>
+          </button>
+          <select id="lyrics-rate" class="settings-secondary" aria-label="Playback rate" title="Playback rate">
+            <option value="0.5">0.5×</option>
+            <option value="0.75">0.75×</option>
+            <option value="1" selected>1×</option>
+            <option value="1.25">1.25×</option>
+            <option value="1.5">1.5×</option>
+            <option value="2">2×</option>
+          </select>
+          <button id="lyrics-loop" class="settings-secondary" type="button" aria-label="Loop lyric line" aria-pressed="false" title="Loop lyric line" disabled hidden>
+            <!-- Google Material Icons: Loop (Apache 2.0, licenses/material-symbols-LICENSE.txt) -->
+            <svg width="16" height="16" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true" focusable="false"><path d="M12 4V1L8 5l4 4V6c3.31 0 6 2.69 6 6 0 1.01-.25 1.97-.7 2.8l1.46 1.46C19.54 15.03 20 13.57 20 12c0-4.42-3.58-8-8-8zm0 14c-3.31 0-6-2.69-6-6 0-1.01.25-1.97.7-2.8L5.24 7.74C4.46 8.97 4 10.43 4 12c0 4.42 3.58 8 8 8v3l4-4-4-4v3z"/></svg>
+          </button>
+        </div>
+        <input id="lyrics-time" type="text" aria-label="Playback position in minutes, seconds, and milliseconds"
+          title="Enter a time like 01:23.456. Scroll to nudge by 1 ms." placeholder="–" maxlength="16" autocomplete="off" spellcheck="false" disabled>
+        <button id="lyrics-waveform-zoom" class="settings-secondary" type="button" aria-label="Fit selected lyric to waveform" aria-pressed="false" title="Zoom in" disabled hidden>
+          <!-- Google Material Icons: Zoom In / Zoom Out (Apache 2.0, licenses/material-symbols-LICENSE.txt) -->
+          <svg width="16" height="16" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true" focusable="false">
+            <path d="M15.5 14h-.79l-.28-.27C15.41 12.59 16 11.11 16 9.5 16 5.91 13.09 3 9.5 3S3 5.91 3 9.5 5.91 16 9.5 16c1.61 0 3.09-.59 4.23-1.57l.27.28v.79l5 4.99L20.49 19l-4.99-5zm-6 0C7.01 14 5 11.99 5 9.5S7.01 5 9.5 5 14 7.01 14 9.5 11.99 14 9.5 14zM7 9h5v1H7z"/>
+            <path class="lyrics-zoom-plus" d="M9 7h1v5H9z"/>
+          </svg>
+        </button>
+      </div>
+      <div class="lyrics-viewport">
+        <div id="lyrics-lines"></div>
+        <div class="edge-fades lyrics-edge-fades" aria-hidden="true"></div>
+      </div>
+      <div id="lyrics-editor" hidden>
+        <div class="lyrics-actions lyrics-tabs" role="tablist" aria-label="Transcription mode">
+          <button id="lyrics-manual-tab" class="settings-secondary" type="button" role="tab" aria-controls="lyrics-manual" aria-selected="true">Manual</button>
+          <button id="lyrics-automatic-tab" class="settings-secondary" type="button" role="tab" aria-controls="lyrics-automatic" aria-selected="false" tabindex="-1">Automatic</button>
+        </div>
+        <div id="lyrics-manual" role="tabpanel" aria-labelledby="lyrics-manual-tab">
+          <figure id="lyrics-waveform" aria-label="Lyrics waveform" hidden>
+            <div class="lyrics-waveform-plot">
+              <div id="lyrics-waveform-graphic" aria-hidden="true"></div>
+              <span id="lyrics-waveform-playhead" aria-hidden="true" hidden></span>
+              <span id="lyrics-waveform-status" role="status"></span>
+            </div>
+            <figcaption><span>−15s</span><span>Playhead</span><span>+15s</span></figcaption>
+          </figure>
+          <div class="lyrics-line-labels" aria-hidden="true"><span>Start</span><span>Lyrics</span><span>End</span></div>
+          <div id="lyrics-rows" role="group" aria-label="Lyric lines"></div>
+          <p id="lyrics-stamp-help">While editing a lyric, Ctrl+Enter sets the start and advances. Ctrl+Shift+Enter sets the end.</p>
+          <div class="lyrics-actions">
+            <button id="lyrics-stamp" class="settings-secondary" aria-describedby="lyrics-stamp-help" aria-keyshortcuts="Control+Enter">Set start</button>
+            <button id="lyrics-stamp-end" class="settings-secondary" aria-describedby="lyrics-stamp-help" aria-keyshortcuts="Control+Shift+Enter">Set end</button>
+            <button id="lyrics-go" class="settings-secondary">Go to start</button>
+            <button id="lyrics-undo" class="settings-secondary" type="button" title="Undo (Ctrl+Z)" aria-keyshortcuts="Control+Z" disabled>Undo</button>
+            <button id="lyrics-redo" class="settings-secondary" type="button" title="Redo (Ctrl+Shift+Z or Ctrl+Y)" aria-keyshortcuts="Control+Shift+Z Control+Y" disabled>Redo</button>
+          </div>
+        </div>
+        <div id="lyrics-automatic" role="tabpanel" aria-labelledby="lyrics-automatic-tab" tabindex="0" hidden>
+          <p>Automatic transcription will be available here.</p>
+        </div>
+        <div class="lyrics-actions">
+          <button id="lyrics-add" class="settings-secondary">Add line</button>
+          <button id="lyrics-remove" class="settings-secondary">Remove line</button>
+          <button id="lyrics-save" class="primary">Save lyrics</button>
+          <button id="lyrics-done" class="settings-secondary">Preview</button>
+        </div>
+      </div>
+      <p id="lyrics-status" role="status"></p>
+      <div id="lyrics-preview-actions" class="lyrics-actions" hidden>
+        <button id="lyrics-edit" class="settings-secondary" type="button">Transcribe lyrics</button>
+        <button id="lyrics-fetch" class="settings-secondary" type="button">Fetch lyrics</button>
+      </div>
+    </aside>
+    <div id="now-panel-art"></div>
+    <aside id="queue-panel" aria-label="Queue" hidden></aside>
+    <div class="edge-fades queue-edge-fades" aria-hidden="true"></div>
+  </section>
   <footer class="player">
     <media-seek id="seek" min="0" max="1" step="any"
       value="0" aria-label="Playback position"></media-seek>
-    <div class="now">
-      <div class="now-art" id="now-art">♫</div>
-      <div><strong id="now-title">Nothing playing yet</strong><span id="now-detail">Find something you love.</span>
-      </div>
-    </div>
+    <svg class="waveform-filter-defs" width="0" height="0" aria-hidden="true" focusable="false">
+      <defs>
+        <filter id="waveform-warp" x="0%" y="0%" width="100%" height="100%" color-interpolation-filters="sRGB">
+          <feImage preserveAspectRatio="none" result="field"/>
+          <feDisplacementMap in="SourceGraphic" in2="field" xChannelSelector="R" yChannelSelector="G" scale="6">
+            <animate attributeName="scale" begin="indefinite" dur="250ms"
+              calcMode="spline" keyTimes="0;1" keySplines=".42 0 .58 1"/>
+          </feDisplacementMap>
+        </filter>
+      </defs>
+    </svg>
+    <button id="track-feedback" data-state="neutral" aria-label="Track feedback" disabled>
+      <svg viewBox="0 0 24 24" aria-hidden="true">
+        <path class="thumb" d="M7 10H3v11h4zm0 0 5-7c2 0 3 1 2 5l-.5 2H20q2 0 1.5 2.5l-2 7Q19 21 17 21H7Z"/>
+        <path class="heart" d="M12 21 3.8 13C-2 6.8 6.3-.8 12 6c5.7-6.8 14 .8 8.2 7Z"/>
+      </svg>
+    </button>
     <div class="transport">
       <div class="transport-buttons"><button id="previous" aria-label="Previous">❮</button><button id="play"
-          class="play" aria-label="Play" data-playback-state="paused"><svg class="play-icon" viewBox="0 0 24 24"
+          class="play" aria-label="Play" data-playback-state="stopped"><svg class="play-icon" viewBox="0 0 24 24"
             aria-hidden="true" focusable="false">
+            <defs>
+              <linearGradient id="peak-spectrum" x1="0%" y1="100%" x2="0%" y2="0%">
+                <stop offset="0%" stop-color="#073e42"/>
+                <stop offset="42%" stop-color="#237238"/>
+                <stop offset="78%" stop-color="#f5d94c"/>
+                <stop offset="100%" stop-color="#ff3026"/>
+              </linearGradient>
+              <clipPath id="peak-left" clipPathUnits="objectBoundingBox"><rect x="0" y="1" width="1" height="1"/></clipPath>
+              <clipPath id="peak-right" clipPathUnits="objectBoundingBox"><rect x="0" y="1" width="1" height="1"/></clipPath>
+            </defs>
             <g transform="translate(1.875 1.875) scale(0.84375)">
-              <path d="M8 4 L8 4 L20 12 L8 12 L8 12 Z" />
-              <path d="M8 12 L8 12 L20 12 L8 20 L8 20 Z" />
+              <g class="peak-tracks">
+                <path id="play-bar-left" d="M8 4 L8 4 L20 12 L8 12 L8 12 Z" />
+                <path id="play-bar-right" d="M8 12 L8 12 L20 12 L8 20 L8 20 Z" />
+              </g>
+              <g class="peak-levels" fill="url(#peak-spectrum)" stroke="none">
+                <use href="#play-bar-left" clip-path="url(#peak-left)" />
+                <use href="#play-bar-right" clip-path="url(#peak-right)" />
+              </g>
             </g>
           </svg><svg class="play-smile" viewBox="0 0 24 24" aria-hidden="true" focusable="false">
             <path data-color="red" stroke="#ef3340" d="M6.442733 18.754718 A8 8 0 0 0 17.557267 18.754718"
@@ -423,12 +527,13 @@
         <div class="volume-slider">
           <svg id="volume-meter" viewBox="0 0 100 22" aria-hidden="true" focusable="false">
             <defs>
+              <linearGradient id="volume-spectrum" href="#peak-spectrum" gradientUnits="userSpaceOnUse" x1="0" y1="0" x2="100" y2="0" />
               <linearGradient id="volume-meter-fade-gradient" gradientUnits="userSpaceOnUse" x1="0" y1="0" x2="66" y2="0" spreadMethod="pad">
                 <stop offset="0" stop-color="white" stop-opacity="0" />
                 <stop offset="1" stop-color="white" stop-opacity="1" />
               </linearGradient>
-              <mask id="volume-meter-fade" maskUnits="userSpaceOnUse" x="0" y="0" width="100" height="22" mask-type="alpha">
-                <rect width="100" height="22" fill="url(#volume-meter-fade-gradient)" />
+              <mask id="volume-meter-fade" maskUnits="userSpaceOnUse" x="-2" y="0" width="104" height="22" mask-type="alpha">
+                <rect x="-2" width="104" height="22" fill="url(#volume-meter-fade-gradient)" />
               </mask>
             </defs>
             <g mask="url(#volume-meter-fade)">
@@ -491,11 +596,16 @@
     </form>
   </dialog>
   <div id="notice" role="status" hidden></div>
+  </div>
   <script src="../node_modules/animejs/dist/bundles/anime.umd.min.js"></script>
   <script src="play-pause.js"></script>
+  <script src="stereo-peak-meter.js"></script>
   <script src="grid-reflow.js"></script>
   <script src="../node_modules/.cache/mumedia/virtual-core.js"></script>
+  <script src="album-reflow.js"></script>
+  <script src="snap-motion.js"></script>
   <script src="album-grid.js"></script>
+  <script src="border-scrollbar.js"></script>
   <script src="scrobble-library.js"></script>
   <script src="search-transition.js"></script>
   <script src="playback-shortcuts.js"></script>
@@ -507,6 +617,9 @@
   <script src="tag-editor.js"></script>
   <script src="batch-tag-editor.js"></script>
   <script src="lyrics.js"></script>
+  <script src="window-gestures.js"></script>
+  <script src="database-panel.js"></script>
+  <script src="playlist-panel.js"></script>
   <script src="renderer.js"></script>
   <script src="signatures.js"></script>
 </body>

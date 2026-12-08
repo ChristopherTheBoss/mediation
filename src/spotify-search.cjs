@@ -2,7 +2,7 @@ const fs = require('node:fs');
 const path = require('node:path');
 const { randomUUID } = require('node:crypto');
 const { DatabaseSync } = require('node:sqlite');
-const { createMusicBrainzCatalog } = require('./musicbrainz-postgres.cjs');
+const { createMusicBrainzCatalog, defaultMusicBrainzDirectory } = require('./musicbrainz-postgres.cjs');
 const { matchMusicBrainzBatch } = require('./musicbrainz-match.cjs');
 const { splitArtistMetadata, splitAlbumMetadata, splitTitleMetadata } = require('./title-metadata.cjs');
 
@@ -31,7 +31,7 @@ function scrobbleInput(result, isTrack) {
 
 function createSpotifySearch({
   directory, safeStorage, openExternal, fetch = globalThis.fetch,
-  musicBrainzDirectory = process.env.MUMEDIA_MUSICBRAINZ_DIR || 'C:/mediation/music',
+  musicBrainzDirectory = defaultMusicBrainzDirectory(),
   market = process.env.MUMEDIA_SPOTIFY_MARKET || 'US',
   openCatalog = createMusicBrainzCatalog,
 }) {
@@ -148,7 +148,7 @@ function createSpotifySearch({
     try {
       matches = await matchMusicBrainzBatch(candidates.map(candidate => candidate.input), catalog);
     } catch (cause) {
-      throw new Error('Spotify results could not be verified. Check that the local MusicBrainz database is running.', { cause });
+      throw new Error('Spotify results could not be verified. Check MusicBrainz in Settings → Developer → Databases.', { cause });
     } finally { catalog.close(); }
     if (started !== generation || pending) return { status: 'pending' };
     const index = matches.findIndex(match => !match.conflicts.length &&

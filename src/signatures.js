@@ -50,6 +50,38 @@ const BRAND_SIGNATURE_FILES=[
 const BRAND_SIGNATURE_EXCLUDED=new Set(['makecalligraphy-com__solami-signature.svg']); // Illegible at interface size.
 const SIGNATURE_ENTRANCE={duration:400,easing:'ease-out',blur:5};
 
+function showThemeSignature(file, maskImage) {
+  const name = document.getElementById('theme-signature-name');
+  const preview = document.getElementById('theme-signature-preview');
+  const buttons = document.querySelectorAll('#theme-signature-reactions [data-reaction]');
+  name.textContent = file.replace(/^makecalligraphy-com__|\.svg$/g, '').replaceAll('-', ' ')
+    .replace(/\b[a-z]/g, letter => letter.toUpperCase());
+  preview.style.maskImage = maskImage;
+  preview.hidden = false;
+
+  const key = 'mumedia.signatureReaction.' + file;
+  let reaction = null;
+  try { reaction = localStorage.getItem(key); } catch {}
+  function showReaction() {
+    for (const button of buttons) {
+      button.setAttribute('aria-pressed', String(button.dataset.reaction === reaction));
+    }
+  }
+  for (const button of buttons) {
+    button.disabled = false;
+    button.addEventListener('click', () => {
+      const next = button.dataset.reaction;
+      reaction = reaction === next ? null : next;
+      try {
+        if (reaction) localStorage.setItem(key, reaction);
+        else localStorage.removeItem(key);
+      } catch {}
+      showReaction();
+    });
+  }
+  showReaction();
+}
+
 async function loadSignatureBranding(){
   const targets=[...document.querySelectorAll('[data-signature-brand]')];
   const colorKey='mumedia.signatureColor';
@@ -122,7 +154,12 @@ async function loadSignatureBranding(){
     for(const original of source.querySelectorAll('path')){
       const path=document.createElementNS(svg.namespaceURI,'path');
       for(const attribute of ['d','transform','fill-rule','clip-rule'])if(original.hasAttribute(attribute))path.setAttribute(attribute,original.getAttribute(attribute));
-      path.setAttribute('fill','currentColor');svg.append(path);
+      path.setAttribute('fill','white');
+      path.setAttribute('fill-opacity','.5');
+      path.setAttribute('stroke','white');
+      path.setAttribute('stroke-width','0.5');
+      path.setAttribute('stroke-linejoin','round');
+      svg.append(path);
     }
     if(!svg.children.length)throw new Error('Signature has no outlined lettering');
     const copies=targets.map(target=>{const copy=svg.cloneNode(true);copy.style.visibility='hidden';target.append(copy);return copy;});
@@ -141,8 +178,12 @@ async function loadSignatureBranding(){
       signatureMask='url("data:image/svg+xml,'+encodeURIComponent(new XMLSerializer().serializeToString(maskSvg))+'")';
       for(const copy of copies)copy.remove();
       setSignatureLoaded(signatureLoaded);
+      showThemeSignature(file,signatureMask);
     });
     try{sessionStorage.setItem('mumedia.previousSignature',file);}catch{}
-  }catch(error){console.warn('Signature branding:',error.message);}
+  }catch(error){
+    document.getElementById('theme-signature-name').textContent='Signature unavailable';
+    console.warn('Signature branding:',error.message);
+  }
 }
 loadSignatureBranding();

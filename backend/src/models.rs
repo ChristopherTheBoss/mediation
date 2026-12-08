@@ -110,6 +110,8 @@ pub struct Media {
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 #[serde(rename_all = "camelCase")]
 pub struct Game {
+    #[serde(default)]
+    pub playtime_minutes: u32,
     pub id: String,
     pub appid: String,
     pub title: String,

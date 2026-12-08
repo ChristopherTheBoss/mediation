@@ -418,7 +418,7 @@ impl Store {
     }
 
     pub fn games(&self) -> Result<Vec<Game>> {
-        let mut query = self.connection.prepare("SELECT id,appid,title,path,library,manifest,bytes,modified,buildid,state_flags,installed FROM games WHERE active=1")?;
+        let mut query = self.connection.prepare("SELECT id,appid,title,path,library,manifest,bytes,modified,buildid,state_flags,installed,COALESCE(minutes,0) FROM games LEFT JOIN steam_playtime ON game_id=games.id WHERE active=1")?;
         Ok(query
             .query_map([], |row| {
                 Ok(Game {
@@ -433,6 +433,7 @@ impl Store {
                     buildid: row.get(8)?,
                     state_flags: row.get(9)?,
                     installed: row.get(10)?,
+                    playtime_minutes: row.get(11)?,
                     kind: "game".into(),
                     folder: "Steam".into(),
                     format: "STEAM".into(),
@@ -566,6 +567,7 @@ impl Store {
                  ON CONFLICT(id) DO UPDATE SET title=excluded.title,path=excluded.path,library=excluded.library,manifest=excluded.manifest,bytes=excluded.bytes,modified=excluded.modified,buildid=excluded.buildid,state_flags=excluded.state_flags,installed=excluded.installed,active=1")?;
             for game in &result.games {
                 upsert.execute(params![game.id,game.appid,game.title,game.path,game.library,game.manifest,game.bytes,game.modified,game.buildid,game.state_flags,game.installed])?;
+                connection.execute("INSERT INTO steam_playtime(game_id,minutes) VALUES (?1,?2) ON CONFLICT(game_id) DO UPDATE SET minutes=excluded.minutes",params![game.id,game.playtime_minutes])?;
             }
             set_setting(connection, "steam_source", source)
         })

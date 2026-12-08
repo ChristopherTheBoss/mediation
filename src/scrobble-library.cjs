@@ -3,6 +3,7 @@ const { pathToFileURL } = require('node:url');
 const { existsSync, readFileSync, statSync } = require('node:fs');
 const { DatabaseSync } = require('node:sqlite');
 const { Worker, isMainThread, parentPort, workerData } = require('node:worker_threads');
+const { ensureCatalogArtists } = require('./catalog-artists.cjs');
 const playtimeSchema = readFileSync(path.join(__dirname, 'album-playtime.sql'), 'utf8');
 const nameKey = (title, artist) => JSON.stringify([title, artist].map(name =>
   String(name ?? '').normalize('NFKC').trim().replace(/\s+/g, ' ').toLowerCase()));
@@ -11,6 +12,7 @@ function openHistory(history, catalog) {
   const db = new DatabaseSync(history, { timeout: 5000 });
   try {
     if (existsSync(catalog)) {
+      ensureCatalogArtists(catalog);
       const uri = pathToFileURL(catalog);
       uri.searchParams.set('mode', 'ro');
       db.prepare('ATTACH DATABASE ? AS catalog').run(uri.href);

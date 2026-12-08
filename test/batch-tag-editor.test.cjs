@@ -135,3 +135,51 @@ test('library updates refresh Keep previews without replacing an intentional edi
   assert.equal(f.field('Album artist').querySelector('input').value,'Current artist');assert.equal(f.field('Genre').querySelector('input').value,'Folk');
   assert.equal(f.field('Title').querySelector('select').value,'set');assert.equal(f.field('Title').querySelector('input').value,'My title edit');
 });
+
+test('watched folder arrivals share one review and preserve edits',async t=>{
+  const f=fixture(t,{});
+  f.controller.consider(songs.slice(0,1),{watched:true});
+  await delay(400);
+  assert.equal(f.dialog.open,false);
+  f.controller.consider(songs,{watched:true});
+  await delay(1300);
+  assert.equal(f.find('count').textContent,'2 of 2 files selected');
+  const third={...songs[0],id:'c',path:'C:/Music/third.flac'};
+  f.controller.consider([...songs,third],{watched:true});
+  assert.equal(f.find('count').textContent,'3 of 3 files selected');
+  f.set('Album','set','Draft');
+  f.controller.consider([...songs,third,{...third,id:'d',path:'C:/Music/fourth.flac'}],{watched:true});
+  assert.equal(f.find('count').textContent,'3 of 4 files selected');
+  assert.equal(f.field('Album').querySelector('input').value,'Draft');
+  f.find('close').click();
+  await delay(1300);
+  assert.equal(f.dialog.open,false);
+});
+
+test('drop review keeps draft edits and waits for the indexed copies before saving',async t=>{
+  const writes=[];
+  const f=fixture(t,{readTags:async()=>({writable:true,tags:{},sha256:'copy'}),saveTags:async edit=>{writes.push(edit);return {};}});
+  const preview=songs.map(({tagging,...item})=>item);
+  f.controller.importProgress({review:preview,message:'Copying'},[]);
+  f.set('Album','set','Draft');
+  assert.equal(f.find('save').disabled,true);
+  f.submit();await flush();assert.equal(writes.length,0);
+  f.controller.consider(songs,{watched:true});
+  f.controller.importProgress({finished:true,message:'Copied'},songs);
+  assert.equal(f.find('save').disabled,false);
+  f.submit();await flush();await flush();
+  assert.deepEqual(writes.map(edit=>edit.tags.album),['Draft','Draft']);
+  f.find('close').click();
+  await delay(1250);
+  assert.equal(f.dialog.open,false);
+});
+
+test('closing a drop preview dismisses the batch through indexing',async t=>{
+  const f=fixture(t,{});
+  f.controller.importProgress({review:songs.map(({tagging,...item})=>item),message:'Copying'},[]);
+  f.find('close').click();
+  f.controller.consider(songs);
+  f.controller.importProgress({finished:true,message:'Copied'},songs);
+  await delay(350);
+  assert.equal(f.dialog.open,false);
+});

@@ -357,6 +357,10 @@ fn steam_import_deduplicates_copies_and_preserves_offline_favorites() {
     let root = temporary();
     let (file, steam, other) = steam_fixture(root.path());
     manifest(&steam, "100", "Old copy", "Game", "4");
+    fs::create_dir_all(steam.join("config")).unwrap();
+    fs::create_dir_all(steam.join("userdata/42/config")).unwrap();
+    fs::write(steam.join("config/loginusers.vdf"), "users { 76561197960265770 { MostRecent 1 } }").unwrap();
+    fs::write(steam.join("userdata/42/config/localconfig.vdf"), "UserLocalConfigStore { Software { Valve { Steam { apps { 100 { Playtime 123 Playtime2wks 2 } } } } } }").unwrap();
     manifest(&other, "100", "Installed copy", "Game", "4");
     fs::create_dir_all(other.join("steamapps/common/Game")).unwrap();
     manifest(&other, "200", "Partial", "Partial", "2");
@@ -370,9 +374,11 @@ fn steam_import_deduplicates_copies_and_preserves_offline_favorites() {
         .unwrap();
     assert!(game.installed);
     assert_eq!(game.title, "Installed copy");
+    assert_eq!(game.playtime_minutes, 123);
     let store = Store::open(&root.path().join("data")).unwrap();
     store.update_games(&result, &paths::display(&file)).unwrap();
     store.favorite(&game.id).unwrap();
+    assert_eq!(store.games().unwrap().iter().find(|g| g.appid == "100").unwrap().playtime_minutes, 123);
     fs::rename(other.join("steamapps"), other.join("offline")).unwrap();
     let offline = steam::scan(&file).unwrap();
     store

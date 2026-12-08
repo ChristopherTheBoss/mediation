@@ -79,7 +79,7 @@ test('disabled controls and secondary pointers cannot seek, and disabling cancel
   f.pointer('pointerdown',110);f.pointer('pointerup',110,{target:f.w});assert.equal(changes,0);
   f.seek.disabled=false;assert.equal(f.input.disabled,false);
 });
-test('native keyboard events are forwarded once and retain the application input-field shortcut protection',t=>{
+test('native seek events are forwarded once and Space toggles playback after a waveform click',t=>{
   const f=fixture(t);let inputs=0,changes=0,toggles=0;
   f.seek.addEventListener('input',event=>{inputs++;assert.equal(event.target,f.seek);});
   f.seek.addEventListener('change',()=>changes++);
@@ -87,9 +87,14 @@ test('native keyboard events are forwarded once and retain the application input
   f.input.dispatchEvent(new f.w.Event('change',{bubbles:true}));
   assert.equal(inputs,1);assert.equal(changes,1);assert.equal(f.rail.style.getPropertyValue('--seek-fraction'),'0.5');
   f.w.eval(fs.readFileSync(path.join(__dirname,'../src/playback-shortcuts.js'),'utf8'));
-  const release=f.w.bindPlaybackSpace(f.w.document,()=>toggles++);f.seek.focus();
-  f.input.dispatchEvent(new f.w.KeyboardEvent('keydown',{key:' ',code:'Space',bubbles:true,composed:true,cancelable:true}));
-  assert.equal(toggles,0);release();
+  const release=f.w.bindPlaybackSpace(f.w.document,()=>toggles++);
+  f.pointer('pointerdown',60);f.pointer('pointerup',60,{target:f.w});
+  assert.equal(f.root.activeElement,f.input);
+  const key=(type,key,code)=>f.input.dispatchEvent(new f.w.KeyboardEvent(type,{key,code,bubbles:true,composed:true,cancelable:true}));
+  assert.equal(key('keydown',' ','Space'),false);
+  assert.equal(key('keyup',' ','Space'),false);
+  assert.equal(key('keydown','ArrowRight','ArrowRight'),true);
+  assert.equal(toggles,1);release();
 });
 test('values set before registration survive upgrade',t=>{
   const dom=new JSDOM('<media-seek></media-seek>',{runScripts:'outside-only',url:'https://mumedia.local/'});t.after(()=>dom.window.close());

@@ -97,6 +97,31 @@ fn number(value: &Value, key: &str) -> f64 {
         .max(0.0)
 }
 
+fn cached_playtimes(root: &Path) -> Option<HashMap<String, u32>> {
+    let users = read_text(&root.join("config/loginusers.vdf")).ok()
+        .and_then(|raw| keyvalues::parse(&raw).ok());
+    let account = users.as_ref().and_then(|doc| field(doc, "users")) 
+        .and_then(Value::as_object)
+        .and_then(|users| users.iter().filter_map(|(id,user)| {
+            let recent = text(user, "MostRecent") == Some("1");
+            let timestamp = text(user, "Timestamp").and_then(|v| v.parse::<u64>().ok()).unwrap_or(0);
+            (recent || timestamp > 0).then_some(((recent,timestamp),id.parse::<u64>().ok()? as u32))
+        }).max().map(|(_,id)| id))
+        .or_else(|| {
+            let mut accounts = fs::read_dir(root.join("userdata")).ok()?.flatten()
+                .filter_map(|entry| entry.file_name().to_str()?.parse::<u32>().ok());
+            let account = accounts.next()?;
+            accounts.next().is_none().then_some(account)
+        })?;
+    let file = root.join("userdata").join(account.to_string()).join("config/localconfig.vdf");
+    let config = keyvalues::parse(&read_text(&file).ok()?).ok()?;
+    let apps = ["UserLocalConfigStore", "Software", "Valve", "Steam", "apps"]
+        .iter().try_fold(&config, |node, key| field(node, key))?;
+    Some(apps.as_object()?.iter().filter_map(|(id, app)| {
+        Some((app_id(id)?, text(app, "Playtime")?.parse().ok()?))
+    }).collect())
+}
+
 fn manifest(file: &Path, library: &Path, filename_id: &str) -> Result<Game> {
     let document = keyvalues::parse(&read_text(file)?)?;
     let state = field(&document, "AppState").context("Invalid Steam app manifest")?;
@@ -123,6 +148,7 @@ fn manifest(file: &Path, library: &Path, filename_id: &str) -> Result<Game> {
     let flags = number(state, "StateFlags") as i64;
     Ok(Game {
         id: format!("steam:{id}"),
+        playtime_minutes: 0,
         appid: id,
         title: title.trim().into(),
         path: paths::display(&install),
@@ -172,6 +198,7 @@ pub fn scan(file: &Path) -> Result<SteamResult> {
         ..SteamResult::default()
     };
     let mut games: HashMap<String, Game> = HashMap::new();
+    let minutes = cached_playtimes(&roots[0]).unwrap_or_default();
     for root in roots {
         let steamapps = root.join("steamapps");
         if !drive_available(&steamapps) {
@@ -205,7 +232,8 @@ pub fn scan(file: &Path) -> Result<SteamResult> {
                 continue;
             }
             match manifest(&entry.path(), &root, id) {
-                Ok(game) => {
+                Ok(mut game) => {
+                    game.playtime_minutes = minutes.get(&game.appid).copied().unwrap_or(0);
                     let replace = games.get(&game.id).is_none_or(|previous| {
                         (game.installed && !previous.installed)
                             || (game.installed == previous.installed

@@ -26,7 +26,7 @@ The current scrollbar width is 10 px, with a transparent 2 px border around the 
 
 - Keep the main content independently scrollable while the sidebar, top search, and playback controls remain available.
 - Constrain the app grid to the viewport. Allow the content row and column to shrink instead of pushing content outside the window.
-- Center the search field at the top. Keep it interactive and outside Electron's window-drag regions.
+- Center the search field at the top and keep it interactive above the window drag strip.
 - Leave empty space around the search field transparent to pointer input so window controls remain accessible.
 - Show collection totals beside their corresponding sidebar categories, rather than in a separate statistics bar.
 - Use consistent icon dimensions and alignment. Keep sidebar category labels lowercase.
@@ -101,13 +101,13 @@ The current scrollbar width is 10 px, with a transparent 2 px border around the 
 ## Window border feedback
 
 - Use the muted startup accent for the normal window border.
-- Highlight the border with the original accent only after **150 ms of continuous hover** over a native resize edge or corner. Brief crossings must not flash the border.
+- Highlight the border with the original accent only after **150 ms of continuous hover** over a resize edge or corner. Brief crossings must not flash the border.
 - Leave clearance above the draggable strip so it does not compete with the top resize edge.
 - Animate border color changes over **250 ms**, reversing from the currently displayed color if the target changes mid-animation.
-- Once Windows confirms an active resize, keep the border highlighted for the entire operation, even if the pointer drifts away from the edge. Actual resizing bypasses the hover-intent delay.
+- Keep the border highlighted throughout an active resize, even if the pointer drifts away from the edge. Actual resizing bypasses the hover-intent delay.
 - When resizing ends or is canceled, resume normal hover detection. Restore the normal border when the pointer leaves outside an active resize, the window loses focus, or it is hidden, maximized, or made fullscreen.
-- Follow Windows’ native resize hit-test results at the pointer position, including the top edge. Do not rely solely on mouse messages forwarded by Chromium.
-- Sample only while the window is visible, focused, and resizable; stop sampling in fullscreen, while maximized, or when closed. Preserve native resizing and the video player’s cursor handling.
+- In the library, use CSS transitions for the border and drag-strip hover. After **666 ms** over the drag strip, animate the top gradient to the resting border color over **250 ms**.
+- In the video player, use Windows’ native resize hit-test results. Sample while the window is visible, focused, and resizable.
 
 ## Settings organization
 

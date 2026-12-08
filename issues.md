@@ -1,6 +1,6 @@
 # µmedia issues
 
-Migration snapshot. Use [Mediation Issues in local Gitea](http://127.0.0.1:3300/chris/mediation/issues) for new issues and updates.
+Migration snapshot. Record new issues in the [temporary issue inbox](issues-inbox.md). Previously migrated issues are in [local Gitea](http://127.0.0.1:3300/chris/mediation/issues).
 
 Outstanding work, decisions, rough edges, and ideas to revisit—not just bugs.
 
@@ -79,6 +79,15 @@ The deferred animation ideas **µ-004 through µ-001** have a reminder for **Nov
 | μ+039 | Review the backlog and make issues legible | #project, #documentation | Open | Unrated | Unrated | Review existing issues against the current app, mark completed work as Done, and identify which open issues to address next. Make entries easy to scan with short summaries and clear next actions, and give longer notes room outside dense table cells. Preserve the original context, stable IDs, and chronological order. |
 | μ+040 | Titlebar hit targets and gestures | #interface, #window-management, #electron | Open | Unrated | Unrated | The double-click target currently covers less area than the visible titlebar suggests. Make the full non-interactive titlebar toggle maximize and restore on double-click. Explore a search-bar gesture that focuses the field on a single click, moves the window on a drag from the field's empty area, and retains native text selection and dragging of selected text inside the field. Electron's drag regions bypass DOM pointer events, so investigate whether a separate drag surface or native integration can preserve text editing and window snapping. Keep window buttons and other controls interactive. See [Electron's draggable-region docs](https://www.electronjs.org/docs/latest/tutorial/custom-window-interactions#custom-draggable-regions). |
 | μ+041 | Twinkling stars and miniature Conway’s Game of Life | #interface, #animation, #theme | Open | Unrated | Unrated | Explore a subtle animated app background with twinkling stars or a miniature Conway’s Game of Life. Try using live cells as stars so their births and deaths create the twinkle, and keep motion sparse behind the library. Respect reduced-motion preferences. |
+| μ+042 | Easing functions for CSS gradient blends | #upstream, #tooling | Open | Unrated | Unrated | Let authors use an easing function such as `ease-in-out` or `cubic-bezier()` between gradient stops. The curve would control how the color or opacity blend progresses across distance, so a fade to transparent could ease away without hand-placing intermediate stops. Track the existing [CSS Working Group proposal #1332](https://github.com/w3c/csswg-drafts/issues/1332). |
+
+## Pending Gitea transfer
+
+Recorded here while the local Gitea tracker is unavailable. Transfer this entry when the tracker is reachable.
+
+| ID | Issue | Tags | Status | Priority | Ease | What needs addressing |
+| --- | --- | --- | --- | --- | --- | --- |
+| μ+043 | Adapt the MusicBrainz schema and add ideal release-group tracklists | #music, #library, #metadata, #database, #musicbrainz | Open | Unrated | Unrated | Build Mediation's SQLite catalog around a modified version of the MusicBrainz schema, retaining its entity identities and relationships as the foundation for our extensions. Currently, artists are stored as names in song tags, scrobbles, matches, and album summaries, with MusicBrainz IDs where available, but have no dedicated entity table. Represent artists, artist credits, release groups, releases, recordings, tracks, and their relationships explicitly. Add Mediation-specific concepts, especially an ideal tracklist attached to a release group, so browsing and matching can use an album-level tracklist before selecting an edition. Retain individual releases and their actual tracklists, record the provenance of the ideal tracklist, and allow it to be refined. Plan migration of the existing library, matched scrobbles, selected editions, and listening totals into this model. Coordinate with the metadata engine in µ-012 and works, recordings, and versions in µ-014. |
 
 ## Related notes
 

@@ -5,7 +5,7 @@ const path=require('node:path');
 const {JSDOM}=require('jsdom');
 const directory=path.join(__dirname,'../src/assets/signatures');
 
-async function fixture(t,{previous,source,roll=0,color,animate=false,reduced=false}={}){
+async function fixture(t,{previous,source,roll=0,color,animate=false,reduced=false,reactions={}}={}){
   const dom=new JSDOM(fs.readFileSync(path.join(__dirname,'../src/index.html'),'utf8'),{runScripts:'outside-only',pretendToBeVisual:true,url:'https://mumedia.local/'});
   t.after(()=>dom.window.close());
   const {window}=dom,requests=[],animations=[];let frame;
@@ -18,6 +18,7 @@ async function fixture(t,{previous,source,roll=0,color,animate=false,reduced=fal
     };
   }
   if(color)window.localStorage.setItem('mumedia.signatureColor',color);
+  for(const [key,value] of Object.entries(reactions))window.localStorage.setItem(key,value);
   if(previous)window.sessionStorage.setItem('mumedia.previousSignature',previous);
   window.Math.random=()=>roll;
   window.requestAnimationFrame=fn=>{frame=fn;};
@@ -27,6 +28,44 @@ async function fixture(t,{previous,source,roll=0,color,animate=false,reduced=fal
   await new Promise(resolve=>setImmediate(resolve));frame?.();
   return {window,document:window.document,requests,animations};
 }
+
+test('Theme previews the selected signature and remembers each asset’s reaction across launches',async t=>{
+  const f=await fixture(t);
+  const signature=f.window.sessionStorage.getItem('mumedia.previousSignature');
+  const key='mumedia.signatureReaction.'+signature;
+  const controls=document=>{
+    const up=document.querySelector('#theme-signature-reactions [data-reaction="up"]');
+    const down=document.querySelector('#theme-signature-reactions [data-reaction="down"]');
+    return {up,down,pressed:()=>[up,down].map(button=>button.getAttribute('aria-pressed')==='true')};
+  };
+  const preview=f.document.getElementById('theme-signature-preview');
+  assert.equal(preview.hidden,false);
+  assert.equal(preview.style.maskImage,f.document.querySelector('[data-signature-brand]').style.maskImage);
+  assert.equal(f.document.getElementById('theme-signature-name').textContent,'Agustina');
+  const first=controls(f.document);
+  assert.equal(first.up.disabled,false);
+  assert.deepEqual(first.pressed(),[false,false]);
+  first.up.click();
+  assert.deepEqual(first.pressed(),[true,false]);
+  first.down.click();
+  assert.equal(f.window.localStorage.getItem(key),'down');
+  assert.deepEqual(first.pressed(),[false,true]);
+
+  const reactions={[key]:f.window.localStorage.getItem(key)};
+  const another=await fixture(t,{reactions,roll:.99});
+  assert.notEqual(another.window.sessionStorage.getItem('mumedia.previousSignature'),signature);
+  const other=controls(another.document);
+  assert.deepEqual(other.pressed(),[false,false]);
+  other.up.click();
+  assert.equal(another.window.localStorage.getItem(key),'down');
+
+  const restored=await fixture(t,{reactions});
+  const again=controls(restored.document);
+  assert.deepEqual(again.pressed(),[false,true]);
+  again.down.click();
+  assert.equal(restored.window.localStorage.getItem(key),null);
+  assert.deepEqual(again.pressed(),[false,false]);
+});
 
 test('refresh rolls the sidebar signature, omits the backdrop and crops to lettering',async t=>{
   const f=await fixture(t);assert.equal(f.requests.length,1);
@@ -38,7 +77,7 @@ test('refresh rolls the sidebar signature, omits the backdrop and crops to lette
   const mask=maskDocument(f,buttons[0]);
   assert.equal(mask.documentElement.getAttribute('viewBox'),'5 25 210 50');
   assert.equal(mask.querySelector('rect'),null);
-  assert.ok([...mask.querySelectorAll('path')].every(node=>node.getAttribute('fill')==='currentColor'));
+  assert.ok([...mask.querySelectorAll('path')].every(node=>node.getAttribute('fill')==='white'&&node.getAttribute('fill-opacity')==='.5'&&node.getAttribute('stroke')==='white'));
   const previous=f.window.sessionStorage.getItem('mumedia.previousSignature');
   const next=await fixture(t,{previous});assert.notEqual(next.window.sessionStorage.getItem('mumedia.previousSignature'),previous);
 });

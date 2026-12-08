@@ -28,11 +28,16 @@ function bindButtonFocusNavigation(doc){
 function bindPlaybackSpace(doc,toggle){
   let handled=false;
   const isSpace=event=>event.code==='Space'||event.key===' ';
+  function reservesSpace(element){
+    // The waveform keeps its native slider focused for arrow-key seeking.
+    if(element?.matches?.('input[type="range"]')&&element.getRootNode().host?.localName==='media-seek')return false;
+    return isPlaybackInput(element);
+  }
   function keydown(event){
     if(!isSpace(event)||event.defaultPrevented||event.isComposing||event.ctrlKey||event.altKey||event.metaKey||event.shiftKey)return;
     let focused=doc.activeElement;
     while(focused?.shadowRoot?.activeElement)focused=focused.shadowRoot.activeElement;
-    if(isPlaybackInput(focused)||event.composedPath().some(isPlaybackInput))return;
+    if(reservesSpace(focused)||event.composedPath().some(reservesSpace))return;
     // Own both key edges so a focused button cannot also activate on keyup.
     event.preventDefault();handled=true;
     if(!event.repeat)toggle();
