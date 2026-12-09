@@ -13,6 +13,9 @@ I asked chat for unlimited tokens bc suicidal maybe I should stream development 
 debotated ham
           e
 
+new project goal just dropped
+mod connectivity into games. I was always disappointed that spotify isn't integrated into games better. Rocket League did a decent job I guess. but yeah it would be cool if music played through a music applicaiton so i could change the context like maybe I hear a song ingame and flow / have a greate xperience then I can export those vibes into reality.
+
 mediation: meditation, media nation, medication, immediate gratification, immediation. A first Windows x64 desktop version of a music and video library. The interface and playback controls use JavaScript; the library backend uses Rust and SQLite. Playback calls libmpv directly through Koffi. No Lua scripts.
 
 Interface decisions are documented in [UI guidelines](UI_GUIDELINES.md). Outstanding work and decisions are tracked in [issues.md](issues.md).
