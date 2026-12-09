@@ -1,5 +1,7 @@
 # µmediatopm
 
+gl getting this to work it's in its AI slop phase still.
+
 debotated ham
           e
 
