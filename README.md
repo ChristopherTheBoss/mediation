@@ -6,6 +6,10 @@ please star this repo
 like comment subscribe
 recommended: avoid reading the below text or have an agent summarize it for you
 
+ok I didn't want this to be public yet but the deadline is rapidly approaching and I am out of tokens and need to play GTA 6 fix also too lazy to share pix / ss / Ls
+
+I asked chat for unlimited tokens bc suicidal maybe I should stream development so ppl can whiteness the creative process #000
+
 debotated ham
           e
 
