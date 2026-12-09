@@ -1,6 +1,10 @@
 # µmediatopm
 
 gl getting this to work it's in its AI slop phase still.
+also transparent window is the main branch but I haven't merged them because idk something is still flawed. fullscreening the application is bjorked for reasons i forget. works good tho trust
+please star this repo
+like comment subscribe
+recommended: avoid reading the below text or have an agent summarize it for you
 
 debotated ham
           e
